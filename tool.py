@@ -63,6 +63,12 @@ h1 { font-size: 1.75rem !important; font-weight: 700 !important; letter-spacing:
 [data-testid="stSidebar"] input::placeholder,
 [data-testid="stSidebar"] textarea::placeholder { color: #94a3b8 !important; opacity: 1 !important; }
 [data-testid="stSidebar"] hr { border-color: #1e293b !important; }
+[data-testid="stSidebar"] [data-testid="stFileUploader"] { background: #1e293b !important; border: 1px solid #334155 !important; border-radius: 8px !important; }
+[data-testid="stSidebar"] [data-testid="stFileUploader"] * { color: #94a3b8 !important; background: transparent !important; }
+[data-testid="stSidebar"] [data-testid="stFileUploaderDropzone"] { background: #1e293b !important; border: 1px dashed #334155 !important; }
+[data-testid="stSidebar"] .stNumberInput button { background: #334155 !important; color: #e2e8f0 !important; border: 1px solid #475569 !important; }
+[data-testid="stSidebar"] .stNumberInput button:hover { background: #475569 !important; }
+[data-testid="stSidebar"] .stNumberInput input { background: #1e293b !important; color: #f1f5f9 !important; }
 [data-testid="stSidebar"] .stAlert { background: #1e293b !important; border: 1px solid #334155 !important; font-size: 0.8rem !important; }
 [data-testid="stSidebar"] .stButton > button { background: #1e293b !important; border-color: #334155 !important; color: #e2e8f0 !important; width: 100%; }
 [data-testid="stSidebar"] .stButton > button:hover { background: #334155 !important; }
