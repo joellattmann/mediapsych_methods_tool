@@ -1,4 +1,6 @@
-# Grading & Automail ![alt text](images/dept_logo_black.png)
+<img src="images/dept_logo_black.png" width="300">
+
+# Grading & Automail 
 
 A local Streamlit app for grading OLAT exams, generating mail-merge CSVs, building Thunderbird email templates, and managing a question archive.
 
