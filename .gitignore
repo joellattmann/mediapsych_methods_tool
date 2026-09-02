@@ -7,5 +7,5 @@ __pycache__/
 .python-version
 
 # datasets
-.csv
-.xlsx
+*.csv
+*.xlsx
