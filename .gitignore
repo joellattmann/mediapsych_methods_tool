@@ -1,3 +1,4 @@
+# system files
 *.pyc
 *.pyo
 __pycache__/
@@ -5,4 +6,6 @@ __pycache__/
 .DS_Store
 .python-version
 
+# datasets
 .csv
+.xlsx
