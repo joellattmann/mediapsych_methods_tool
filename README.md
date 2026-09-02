@@ -1,4 +1,4 @@
-<img src="images/dept_logo_black.png" width="100"> 
+<img src="images/dept_logo_black.png" width="70"> 
 
 # Grading & Automail 
 
