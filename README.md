@@ -1,4 +1,7 @@
-<img src="images/dept_logo_black.png" width="50"> 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="images/dept_logo.png">
+  <img src="images/dept_logo_black.png" width="50" alt="Department logo">
+</picture> 
 
 # Grading & Automail 
 
