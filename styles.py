@@ -68,6 +68,11 @@ h1 { font-size: 1.75rem !important; font-weight: 700 !important; letter-spacing:
 [data-testid="stSidebar"] .stAlert { background: #1e293b !important; border: 1px solid #334155 !important; font-size: 0.8rem !important; }
 [data-testid="stSidebar"] .stButton > button { background: #1e293b !important; border-color: #334155 !important; color: #e2e8f0 !important; width: 100%; }
 [data-testid="stSidebar"] .stButton > button:hover { background: #334155 !important; }
+[data-testid="stSidebar"] [data-testid="stDownloadButton"] > button { background: #1e293b !important; border: 1px solid #334155 !important; width: 100%; }
+[data-testid="stSidebar"] [data-testid="stDownloadButton"] > button * { color: #e2e8f0 !important; }
+[data-testid="stSidebar"] [data-testid="stDownloadButton"] > button[kind="primary"],
+[data-testid="stSidebar"] [data-testid="stDownloadButton"] > button[data-testid="stBaseButton-primary"] { background: #2563eb !important; border-color: #2563eb !important; }
+[data-testid="stSidebar"] [data-testid="stDownloadButton"] > button[data-testid="stBaseButton-primary"] * { color: #ffffff !important; }
 
 /* ── Tabs ────────────────────────────────────────────────────────────────── */
 [data-testid="stTabs"] [role="tablist"] { gap: 1.75rem; border-bottom: 2px solid #e2e8f0; }

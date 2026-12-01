@@ -1,115 +1,177 @@
-"""Archive tab."""
-import streamlit as st
+"""Exam Archive tab: browse, edit, delete (to bin), restore, add questions manually."""
 import pandas as pd
-import numpy as np
-import matplotlib.pyplot as plt
-import re
-import csv
-import io
-from datetime import datetime
+import streamlit as st
 
-from core import *
+import qbank as qb
+
+KEY_OPTIONS = {"KPRIM": ["+", "-"], "SC": ["1", "0"], "MC": ["1", "0", "-1"], "FIB": ["TEXT", "1", "2"]}
+KEY_HELP = {"KPRIM": "+ = true, − = false", "SC": "1 = correct, 0 = wrong",
+            "MC": "points: 1 = correct, -1 / 0 = wrong",
+            "FIB": "TEXT = text segment; a number = gap worth that many points (answers separated by ;)"}
+
+
+def parts_editor(qtype, parts, key):
+    """Editable statements table. Returns list of part dicts."""
+    if qtype == "ESSAY":
+        st.caption("Essay questions have no statements.")
+        return []
+    df = pd.DataFrame([{"text": p.get("text", ""), "key": p.get("key", ""), "extra": p.get("extra", ""),
+                        "pid": p.get("pid", "")} for p in parts], columns=["text", "key", "extra", "pid"])
+    cfg = {
+        "text": st.column_config.TextColumn("Statement / option" if qtype != "FIB" else "Text or answers",
+                                            width="large"),
+        "key": st.column_config.SelectboxColumn("Key", options=KEY_OPTIONS.get(qtype, ["+", "-"]),
+                                                help=KEY_HELP.get(qtype), width="small"),
+        "extra": st.column_config.TextColumn("Gap length", width="small") if qtype == "FIB" else None,
+        "pid": None,
+    }
+    out = st.data_editor(df, column_config=cfg, num_rows="dynamic", hide_index=True,
+                         use_container_width=True, key=key)
+    return [r for r in out.fillna("").to_dict("records") if str(r["text"]).strip() or r["key"] == "TEXT"]
+
+
+def question_form(q, key, new=False):
+    """Fields + statements editor. Returns (fields, parts)."""
+    c1, c2, c3, c4 = st.columns([3, 1.2, 1.2, 0.8])
+    title = c1.text_input("Title (as shown in OLAT)", q.get("title", ""), key=f"{key}_title")
+    qtype = c2.selectbox("Type", qb.TYPES, index=qb.TYPES.index(q["type"]) if q.get("type") in qb.TYPES else 0,
+                         key=f"{key}_type", format_func=lambda t: qb.TYPE_LABEL[t])
+    topic = c3.text_input("Topic / lecture", qb.clean(q.get("topic")), key=f"{key}_topic")
+    points = c4.text_input("Points", qb.clean(q.get("points")), key=f"{key}_points")
+    stem = st.text_area("Question text", qb.clean(q.get("stem")), key=f"{key}_stem", height=90)
+    fields = {"title": title, "type": qtype, "topic": topic, "points": points, "stem": stem}
+    if qtype == "ESSAY":
+        e1, e2 = st.columns(2)
+        fields["min_len"] = e1.text_input("Min words", qb.clean(q.get("min_len")), key=f"{key}_min")
+        fields["max_len"] = e2.text_input("Max words", qb.clean(q.get("max_len")), key=f"{key}_max")
+    fields["notes"] = st.text_input("Notes", qb.clean(q.get("notes")), key=f"{key}_notes")
+    parts = parts_editor(qtype, q.get("parts", []), key=f"{key}_parts")
+    return fields, parts
+
+
+def overview_table(bank):
+    Q, P = bank["Questions"], bank["Parts"]
+    qb.refresh_summaries(bank)
+    nparts = P.groupby("qid").size() if not P.empty else pd.Series(dtype=int)
+    missing = P[(P["key"].astype(str) == "") & (P["key"] != "TEXT")].groupby("qid").size() if not P.empty else pd.Series(dtype=int)
+    df = Q.copy()
+    df["statements"] = df["qid"].map(nparts).fillna(0).astype(int)
+    df["missing_keys"] = df["qid"].map(missing).fillna(0).astype(int)
+    return df
 
 
 def render(ctx):
-    archive_dir_input = ctx.archive_dir_input
-    archive_ok = ctx.archive_ok
-
+    bank = qb.get_bank()
+    user = qb.editor_name()
     st.subheader("Exam Archive")
-    st.caption(
-        "All exams saved via the sidebar appear here. "
-        "You can also add individual questions manually. "
-        "The archive is held in this browser tab only: download `archive.xlsx` to keep your changes."
-    )
+    st.caption("Every question you upload or build ends up here. Select a row to edit it. "
+               "Deleted questions go to the bin and can be restored. Save the archive from the sidebar.")
 
-    if not archive_ok:
-        st.warning("Archive folder not set or not found. Configure it in the sidebar.")
+    with st.expander("➕ Add question manually"):
+        nk = st.session_state.setdefault("new_q_counter", 0)
+        fields, parts = question_form({"type": "KPRIM", "parts": [{"text": "", "key": ""} for _ in range(4)]},
+                                      key=f"new{nk}", new=True)
+        if st.button("Add to archive", key="add_manual"):
+            if not fields["title"].strip():
+                st.warning("Title is required.")
+            else:
+                qid, created = qb.add_question(bank, {**fields, "parts": parts}, user, "manual")
+                qb.mark_dirty()
+                st.session_state["new_q_counter"] = nk + 1
+                st.session_state["arc_selected"] = qid
+                st.rerun() if created else st.info("An identical question already exists. It was selected.")
+
+    Q = bank["Questions"]
+    if Q.empty:
+        st.info("Archive is empty. Upload an archive or question files in the sidebar, or add questions manually.")
+        bin_section(bank, user)
         return
 
-    # ── Manual add ───────────────────────────────────────────────────────────
-    with st.expander("➕ Add question manually", expanded=False):
-        st.caption("Manually added items get semester = `manual`, exam = `none`, type = `NA`.")
-        mc1, mc2, mc3 = st.columns(3)
-        with mc1:
-            man_section = st.text_input("Section / question type", key="man_section",
-                                         placeholder="e.g. KPrim Questions")
-        with mc2:
-            man_qname = st.text_input("Question name / text", key="man_qname",
-                                       placeholder="e.g. What is the effect of...")
-        with mc3:
-            man_notes = st.text_input("Notes (optional)", key="man_notes")
+    df = overview_table(bank)
+    f1, f2, f3, f4 = st.columns([2.2, 1.3, 1.3, 1.2])
+    search = f1.text_input("Search title / text", key="arc_search")
+    types = f2.multiselect("Type", qb.TYPES, key="arc_types", format_func=lambda t: qb.TYPE_LABEL[t])
+    topics = f3.multiselect("Topic", sorted(df["topic"].dropna().astype(str).unique()), key="arc_topics")
+    status = f4.selectbox("Show", ["all", "never used", "used", "planned", "missing answer keys"], key="arc_status")
+    m = pd.Series(True, index=df.index)
+    if search:
+        s = search.lower()
+        m &= df["title"].astype(str).str.lower().str.contains(s, regex=False) | \
+             df["stem"].astype(str).str.lower().str.contains(s, regex=False)
+    if types:
+        m &= df["type"].isin(types)
+    if topics:
+        m &= df["topic"].astype(str).isin(topics)
+    if status == "never used":
+        m &= df["used_in"] == ""
+    elif status == "used":
+        m &= df["used_in"] != ""
+    elif status == "planned":
+        m &= df["planned_in"] != ""
+    elif status == "missing answer keys":
+        m &= df["missing_keys"] > 0
+    view = df[m].reset_index(drop=True)
+    st.caption(f"{len(view)} of {len(df)} question(s)")
+    cols = ["title", "type", "topic", "points", "statements", "used_in", "planned_in", "edited_by", "edited_at",
+            "created_by", "source"]
+    sel = st.dataframe(view[cols], hide_index=True, use_container_width=True, height=320,
+                       on_select="rerun", selection_mode="single-row", key="arc_table",
+                       column_config={"type": st.column_config.TextColumn(width="small"),
+                                      "statements": st.column_config.NumberColumn("#", width="small")})
+    rows = sel.selection.rows if sel and sel.selection else []
+    if rows:
+        st.session_state["arc_selected"] = view.loc[rows[0], "qid"]
+    qid = st.session_state.get("arc_selected")
+    if qid and qid in set(Q["qid"]):
+        edit_section(bank, qid, user)
+    bin_section(bank, user)
 
-        if st.button("➕ Add to archive"):
-            if not man_section.strip() or not man_qname.strip():
-                st.warning("Section and question name are required.")
-            else:
-                manual_row = pd.DataFrame([{
-                    "exam_name":      "none",
-                    "semester":       "manual",
-                    "exam_type":      "NA",
-                    "source_file":    "manual",
-                    "archived_at":    datetime.now().isoformat(timespec='seconds'),
-                    "section":        man_section.strip(),
-                    "question_index": None,
-                    "question_name":  man_qname.strip(),
-                    "n_students":     None,
-                    "mean_score":     None,
-                    "max_score":      None,
-                    "notes":          man_notes.strip() if man_notes.strip() else None,
-                }])
-                try:
-                    n = append_to_archive(archive_dir_input, manual_row)
-                    if n > 0:
-                        st.success(f'Added: \u201c{man_qname.strip()}\u201d')
-                    else:
-                        st.info("This question is already in the archive (matched on name + section).")
-                except Exception as e:
-                    st.error(f"Failed: {e}")
 
-    st.divider()
+def edit_section(bank, qid, user):
+    q = qb.question_dict(bank, qid)
+    st.markdown(f"#### Edit: {q['title'] or '(untitled)'}")
+    meta = f"created {q['created_at']} by {q['created_by']}"
+    if q.get("edited_at"):
+        meta += f" · last edited {q['edited_at']} by {q['edited_by']}"
+    if q.get("derived_from"):
+        meta += f" · derived from {q['derived_from']}"
+    st.caption(meta)
+    ver = st.session_state.setdefault(f"ver_{qid}", 0)
+    fields, parts = question_form(q, key=f"e_{qid}_{ver}")
+    b1, b2, _ = st.columns([1, 1, 4])
+    if b1.button("💾 Save changes", key=f"save_{qid}", type="primary"):
+        qb.update_question(bank, qid, fields, parts, user)
+        st.session_state[f"ver_{qid}"] = ver + 1
+        st.rerun()
+    if b2.button("🗑️ Delete (to bin)", key=f"del_{qid}"):
+        qb.delete_question(bank, qid, user)
+        st.session_state.pop("arc_selected", None)
+        st.rerun()
+    U = bank["Usage"]
+    hist = U[U["qid"] == qid]
+    if not hist.empty:
+        with st.expander("Usage history", expanded=False):
+            qh = hist[hist["pid"].isna()][["exam", "status", "n", "mean", "max", "difficulty", "discrimination",
+                                            "recorded_by", "recorded_at"]]
+            st.dataframe(qh, hide_index=True, use_container_width=True)
+            ph = U[U["origin_pid"].isin([p["origin_pid"] for p in q["parts"]]) & (U["status"] == "used")]
+            if not ph.empty:
+                txt = {p["origin_pid"]: p["text"][:70] for p in q["parts"]}
+                ph = ph.assign(statement=ph["origin_pid"].map(txt))[["statement", "exam", "n", "pct_correct"]]
+                st.caption("Per statement (follows the statement across exams it was mixed into)")
+                st.dataframe(ph, hide_index=True, use_container_width=True)
 
-    # ── View archive ──────────────────────────────────────────────────────────
-    archive_df = load_archive(archive_dir_input)
 
-    if archive_df.empty:
-        st.info("Archive is empty. Save an exam via the sidebar or add items manually above.")
-    else:
-        # Summary by exam
-        st.markdown("#### Summary")
-        grp_cols = [c for c in ["exam_name", "semester", "exam_type", "source_file", "archived_at"] if c in archive_df.columns]
-        summary = (
-            archive_df.groupby(grp_cols)
-            .agg(n_questions=("question_name", "count"))
-            .reset_index()
-            .sort_values(["semester", "exam_name"])
-        )
-        st.dataframe(summary, use_container_width=True, hide_index=True)
-
-        # Full list
-        st.markdown("#### All questions")
-        show_cols = [c for c in
-                     ["exam_name", "semester", "exam_type", "section", "question_index",
-                      "question_name", "question_type", "notes", "n_students", "mean_score", "max_score"]
-                     if c in archive_df.columns]
-        sort_cols = [c for c in ["semester", "exam_name", "section", "question_index"] if c in archive_df.columns]
-        st.dataframe(archive_df[show_cols].sort_values(sort_cols), use_container_width=True, hide_index=True)
-
-        # Download archive
-        if st.session_state.get("archive_dirty"):
-            st.warning("Archive has unsaved changes. Download it to keep them.")
-        st.download_button("📥 Download archive.xlsx", data=archive_xlsx_bytes(archive_df),
-                           file_name="archive.xlsx", type="primary",
-                           mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-                           on_click=lambda: st.session_state.update(archive_dirty=False))
-
-        # Delete a row
-        st.markdown("#### Delete a question from archive")
-        st.caption("Select by row number (as shown in the table above, 0-indexed).")
-        row_idx = st.number_input("Row index to delete", min_value=0,
-                                   max_value=max(0, len(archive_df) - 1), step=1, key="arc_del_idx")
-        if len(archive_df) > 0:
-            st.write("Selected:", archive_df.iloc[int(row_idx)][["exam_name", "section", "question_name"]].to_dict())
-            if st.button("🗑️ Delete this row", type="secondary"):
-                new_df = archive_df.drop(index=archive_df.index[int(row_idx)]).reset_index(drop=True)
-                save_archive(archive_dir_input, new_df)
-                st.rerun()
+def bin_section(bank, user):
+    B = bank["Bin_Questions"]
+    with st.expander(f"🗑️ Bin ({len(B)})"):
+        if B.empty:
+            st.caption("Bin is empty.")
+            return
+        st.dataframe(B[["title", "type", "topic", "deleted_by", "deleted_at"]], hide_index=True,
+                     use_container_width=True)
+        pick = st.selectbox("Restore", B["qid"], format_func=lambda q: B.loc[B["qid"] == q, "title"].iloc[0],
+                            key="bin_pick")
+        if st.button("♻️ Restore question", key="bin_restore"):
+            qb.restore_question(bank, pick, user)
+            st.rerun()

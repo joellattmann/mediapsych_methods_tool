@@ -1,0 +1,1016 @@
+"""Question bank: data model, importers, usage tracking, exporters.
+
+The bank lives in st.session_state["bank"] as a dict of DataFrames and is
+persisted by the user as archive.xlsx with these sheets:
+
+  Questions      one row per question (stem, type, points, metadata)
+  Parts          one row per statement / option / gap, linked by qid
+  Usage          one row per (question or statement) x exam; status planned/used
+  Bin_Questions  deleted questions (restorable)
+  Bin_Parts      parts of deleted questions
+
+Part keys by type:
+  KPRIM  "+" / "-"           SC  "1" (correct) / "0"
+  MC     points, e.g. "1" / "-1"
+  FIB    part rows alternate: key "TEXT" (text = text segment) and
+         key = gap points, text = accepted answers "a;b;c", extra = gap length
+ESSAY questions have no parts; min_len / max_len hold the word limits.
+"""
+import io
+import re
+import uuid
+import copy
+from datetime import datetime
+
+import pandas as pd
+import streamlit as st
+
+TYPES = ["KPRIM", "SC", "MC", "ESSAY", "FIB"]
+TYPE_LABEL = {"KPRIM": "Kprim", "SC": "Single Choice", "MC": "Multiple Choice",
+              "ESSAY": "Freitext", "FIB": "Lückentext"}
+# OLAT "Zusaetzliche Informationen" type names -> internal type
+OLAT_TYPE = {"kprim": "KPRIM", "single choice": "SC", "sc": "SC", "multiple choice": "MC", "mc": "MC",
+             "freitext": "ESSAY", "essay": "ESSAY", "lückentext": "FIB", "fib": "FIB"}
+
+Q_COLS = ["qid", "type", "title", "stem", "points", "topic", "min_len", "max_len",
+          "source", "legacy_id", "derived_from", "notes",
+          "created_by", "created_at", "edited_by", "edited_at", "used_in", "planned_in"]
+P_COLS = ["pid", "qid", "pos", "text", "key", "extra", "origin_pid",
+          "created_by", "created_at", "edited_by", "edited_at", "used_in"]
+U_COLS = ["qid", "pid", "origin_pid", "exam", "status", "order", "olat_title",
+          "n", "mean", "max", "pct_correct", "difficulty", "discrimination",
+          "recorded_by", "recorded_at"]
+BIN_EXTRA = ["deleted_by", "deleted_at"]
+SHEETS = {"Questions": Q_COLS, "Parts": P_COLS, "Usage": U_COLS,
+          "Bin_Questions": Q_COLS + BIN_EXTRA, "Bin_Parts": P_COLS + BIN_EXTRA}
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Basics
+# ─────────────────────────────────────────────────────────────────────────────
+
+def now():
+    return datetime.now().isoformat(timespec="seconds")
+
+
+def new_id(prefix):
+    return f"{prefix}{uuid.uuid4().hex[:10]}"
+
+
+def norm(s):
+    """Normalise text for matching: lowercase, unify quotes/whitespace."""
+    if s is None or (isinstance(s, float) and pd.isna(s)):
+        return ""
+    s = str(s).replace("“", '"').replace("”", '"').replace("„", '"')
+    s = s.replace("’", "'").replace("\xa0", " ")
+    return re.sub(r"\s+", " ", s).strip().lower()
+
+
+def clean(v):
+    """Cell value -> str ('' for empty)."""
+    if v is None or (isinstance(v, float) and pd.isna(v)):
+        return ""
+    if isinstance(v, float) and v.is_integer():
+        return str(int(v))
+    return str(v).strip()
+
+
+def to_num(v):
+    try:
+        f = float(v)
+        return None if pd.isna(f) else f
+    except (TypeError, ValueError):
+        return None
+
+
+def exam_label(name, semester, exam_type):
+    return " ".join(x for x in [str(name).strip(), str(semester).strip().lower(), str(exam_type).strip()] if x)
+
+
+def empty_bank():
+    return {k: pd.DataFrame(columns=c) for k, c in SHEETS.items()}
+
+
+def get_bank():
+    if "bank" not in st.session_state:
+        st.session_state["bank"] = empty_bank()
+    return st.session_state["bank"]
+
+
+def bump_rev():
+    st.session_state["bank_rev"] = st.session_state.get("bank_rev", 0) + 1
+
+
+def mark_dirty():
+    st.session_state["archive_dirty"] = True
+    bump_rev()
+
+
+ORIG_DIRS = ("results_originals", "questions_originals")
+
+
+def keep_original(folder, name, data):
+    """Store an uploaded file so it is saved inside exam_archive.zip/<folder>/."""
+    assert folder in ORIG_DIRS
+    orig = st.session_state.setdefault("originals", {})
+    path = f"{folder}/{name}"
+    if orig.get(path) == data:
+        return
+    if path in orig:  # same name, different content: keep both
+        stem, dot, ext = name.rpartition(".")
+        path = f"{folder}/{stem}_{now().replace(':', '-')}{dot}{ext}"
+    orig[path] = data
+    mark_dirty()
+
+
+def archive_zip_bytes():
+    """exam_archive.zip = archive.xlsx + results_originals/ + questions_originals/.
+    Rebuilt only when the bank changed (bank_rev)."""
+    import zipfile
+    rev = st.session_state.get("bank_rev", 0)
+    c = st.session_state.get("_zip_cache")
+    if not c or c[0] != rev:
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+            z.writestr("archive.xlsx", bank_to_xlsx(get_bank()))
+            for d in ORIG_DIRS:
+                z.writestr(f"{d}/", "")
+            for path, data in st.session_state.get("originals", {}).items():
+                z.writestr(path, data)
+        c = (rev, buf.getvalue())
+        st.session_state["_zip_cache"] = c
+    return c[1]
+
+
+def load_archive_file(name, data):
+    """Load exam_archive.zip (or a bare archive.xlsx). Returns kind."""
+    import zipfile
+    originals = {}
+    if name.lower().endswith(".zip"):
+        with zipfile.ZipFile(io.BytesIO(data)) as z:
+            xlsx = next((n for n in z.namelist() if n.endswith("archive.xlsx")), None)
+            if not xlsx:
+                raise ValueError("No archive.xlsx inside the zip.")
+            prefix = xlsx[: -len("archive.xlsx")]
+            data = z.read(xlsx)
+            for n in z.namelist():
+                rel = n[len(prefix):] if n.startswith(prefix) else n
+                if rel.split("/")[0] in ORIG_DIRS and not n.endswith("/"):
+                    originals[rel] = z.read(n)
+    bank, kind = bank_from_xlsx(data)
+    st.session_state["bank"] = bank
+    st.session_state["originals"] = originals
+    bump_rev()
+    return kind
+
+
+def editor_name():
+    return (st.session_state.get("editor_name") or "").strip() or "unknown"
+
+
+def _append(df, rows, cols):
+    if not rows:
+        return df
+    new = pd.DataFrame(rows, columns=cols)
+    if df.empty:
+        return new
+    return pd.concat([df, new], ignore_index=True)
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Archive file I/O
+# ─────────────────────────────────────────────────────────────────────────────
+
+def bank_from_xlsx(file_bytes):
+    """Read archive.xlsx (new multi-sheet format, or the old flat archive)."""
+    xl = pd.ExcelFile(io.BytesIO(file_bytes))
+    if "Questions" in xl.sheet_names:
+        bank = {}
+        for name, cols in SHEETS.items():
+            if name in xl.sheet_names:
+                df = pd.read_excel(xl, name, dtype=object)
+                for c in cols:
+                    if c not in df.columns:
+                        df[c] = None
+                bank[name] = df[cols]
+            else:
+                bank[name] = pd.DataFrame(columns=cols)
+        for name in ("Parts", "Bin_Parts"):
+            bank[name]["key"] = bank[name]["key"].map(clean)
+        return bank, "archive"
+    # old flat archive (one row per question, stats only)
+    df = pd.read_excel(xl, xl.sheet_names[0])
+    if "question_name" not in df.columns:
+        raise ValueError("Not an archive file. Upload question files under 'Question files' instead.")
+    bank = empty_bank()
+    qs, us = [], []
+    for _, r in df.iterrows():
+        qid = new_id("q")
+        qtype = OLAT_TYPE.get(norm(r.get("question_type")), "")
+        qs.append({"qid": qid, "type": qtype, "title": clean(r.get("question_name")), "stem": "",
+                   "topic": clean(r.get("section")), "notes": clean(r.get("notes")), "source": "legacy archive",
+                   "created_by": "legacy", "created_at": clean(r.get("archived_at")) or now()})
+        if clean(r.get("semester")) not in ("", "manual"):
+            us.append({"qid": qid, "exam": exam_label(r.get("exam_name"), r.get("semester"), r.get("exam_type")),
+                       "status": "used", "olat_title": clean(r.get("question_name")),
+                       "n": to_num(r.get("n_students")), "mean": to_num(r.get("mean_score")),
+                       "max": to_num(r.get("max_score")), "recorded_by": "legacy",
+                       "recorded_at": clean(r.get("archived_at"))})
+    bank["Questions"] = _append(bank["Questions"], qs, Q_COLS)
+    bank["Usage"] = _append(bank["Usage"], us, U_COLS)
+    return bank, "legacy"
+
+
+def refresh_summaries(bank):
+    """Recompute used_in / planned_in text columns from the Usage sheet."""
+    U, Q, P = bank["Usage"], bank["Questions"], bank["Parts"]
+
+    def summary(df, key):
+        out = {}
+        for k, g in df.groupby(key):
+            out[k] = "; ".join(dict.fromkeys(g["exam"].astype(str)))
+        return out
+
+    qu = U[U["pid"].isna() | (U["pid"].astype(str) == "")] if not U.empty else U
+    used = summary(qu[qu["status"] == "used"], "qid") if not qu.empty else {}
+    planned = summary(qu[qu["status"] == "planned"], "qid") if not qu.empty else {}
+    if not Q.empty:
+        Q["used_in"] = Q["qid"].map(used).fillna("")
+        Q["planned_in"] = Q["qid"].map(planned).fillna("")
+    if not P.empty:
+        pu = U[(U["status"] == "used") & U["origin_pid"].notna()] if not U.empty else U
+        pused = summary(pu, "origin_pid") if not pu.empty else {}
+        P["used_in"] = P["origin_pid"].map(pused).fillna("")
+
+
+def bank_to_xlsx(bank):
+    refresh_summaries(bank)
+    buf = io.BytesIO()
+    with pd.ExcelWriter(buf, engine="openpyxl") as w:
+        for name, cols in SHEETS.items():
+            df = bank[name]
+            df[[c for c in cols if c in df.columns]].to_excel(w, sheet_name=name, index=False)
+    return buf.getvalue()
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Accessors
+# ─────────────────────────────────────────────────────────────────────────────
+
+def parts_of(bank, qid):
+    P = bank["Parts"]
+    return P[P["qid"] == qid].sort_values("pos")
+
+
+def question_dict(bank, qid):
+    """Archive question -> plain dict with a 'parts' list (used by editor and generator)."""
+    q = bank["Questions"].loc[bank["Questions"]["qid"] == qid].iloc[0].to_dict()
+    q = {k: ("" if (v is None or (isinstance(v, float) and pd.isna(v))) else v) for k, v in q.items()}
+    q["parts"] = [{"pid": r["pid"], "text": clean(r["text"]), "key": clean(r["key"]), "extra": clean(r["extra"]),
+                   "origin_pid": r["origin_pid"] or r["pid"], "src_qid": qid}
+                  for _, r in parts_of(bank, qid).iterrows()]
+    return q
+
+
+def signature(qtype, stem, parts):
+    return (qtype, norm(stem), tuple(norm(p.get("text")) for p in parts if clean(p.get("key")) != "TEXT"
+                                     or qtype == "FIB"))
+
+
+def find_duplicate(bank, qd):
+    """qid of an existing question with the same type, stem and part texts, else None."""
+    sig = signature(qd.get("type"), qd.get("stem"), qd.get("parts", []))
+    if not sig[1] and not sig[2]:
+        return None
+    Q = bank["Questions"]
+    cand = Q[(Q["type"] == qd.get("type")) & (Q["stem"].map(norm) == sig[1])]
+    for qid in cand["qid"]:
+        if signature(qd.get("type"), qd.get("stem"), question_dict(bank, qid)["parts"]) == sig:
+            return qid
+    return None
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Mutations (all record editor + timestamp)
+# ─────────────────────────────────────────────────────────────────────────────
+
+def add_question(bank, qd, user, source):
+    """Add a question dict (with 'parts', optional 'usage'). Returns (qid, created: bool).
+    Duplicates (same type/stem/parts) are merged: missing keys and metadata are filled in."""
+    dup = find_duplicate(bank, qd)
+    ts = now()
+    if dup:
+        _merge_into(bank, dup, qd, user)
+        _add_usage(bank, dup, qd.get("usage", []), user)
+        return dup, False
+    qid = new_id("q")
+    row = {c: qd.get(c, "") for c in Q_COLS}
+    row.update({"qid": qid, "source": source, "created_by": user, "created_at": ts,
+                "edited_by": "", "edited_at": "", "used_in": "", "planned_in": ""})
+    bank["Questions"] = _append(bank["Questions"], [row], Q_COLS)
+    prow = []
+    for i, p in enumerate(qd.get("parts", []), start=1):
+        pid = new_id("p")
+        prow.append({"pid": pid, "qid": qid, "pos": i, "text": clean(p.get("text")), "key": clean(p.get("key")),
+                     "extra": clean(p.get("extra")), "origin_pid": p.get("origin_pid") or pid,
+                     "created_by": user, "created_at": ts, "edited_by": "", "edited_at": "", "used_in": ""})
+    bank["Parts"] = _append(bank["Parts"], prow, P_COLS)
+    _add_usage(bank, qid, qd.get("usage", []), user)
+    return qid, True
+
+
+def _merge_into(bank, qid, qd, user):
+    Q = bank["Questions"]
+    i = Q.index[Q["qid"] == qid][0]
+    for c in ("title", "points", "topic", "legacy_id", "min_len", "max_len", "notes"):
+        if clean(qd.get(c)) and not clean(Q.at[i, c]):
+            Q.at[i, c] = qd.get(c)
+    P = bank["Parts"]
+    idx = list(P.index[P["qid"] == qid])
+    idx.sort(key=lambda j: P.at[j, "pos"])
+    for j, p in zip(idx, qd.get("parts", [])):
+        if clean(p.get("key")) and not clean(P.at[j, "key"]):
+            P.at[j, "key"] = clean(p.get("key"))
+    # filling in missing data while merging a duplicate is not recorded as an edit
+
+
+def _add_usage(bank, qid, usage, user):
+    rows = []
+    U = bank["Usage"]
+    for u in usage:
+        if not U.empty and ((U["qid"] == qid) & (U["exam"] == u["exam"]) & U["pid"].isna()).any():
+            continue
+        r = {c: u.get(c) for c in U_COLS}
+        r.update({"qid": qid, "recorded_by": u.get("recorded_by", user), "recorded_at": u.get("recorded_at", now())})
+        rows.append(r)
+    bank["Usage"] = _append(bank["Usage"], rows, U_COLS)
+
+
+def update_question(bank, qid, fields, parts, user):
+    """Overwrite question fields and its parts. parts: list of dicts (text, key, extra, pid?)."""
+    Q, ts = bank["Questions"], now()
+    i = Q.index[Q["qid"] == qid][0]
+    for k, v in fields.items():
+        Q.at[i, k] = v
+    Q.at[i, "edited_by"], Q.at[i, "edited_at"] = user, ts
+    P = bank["Parts"]
+    old = P[P["qid"] == qid].set_index("pid")
+    keep_rows = []
+    for pos, p in enumerate(parts, start=1):
+        pid = p.get("pid") if p.get("pid") in old.index else None
+        if pid:
+            o = old.loc[pid].to_dict()
+            changed = (clean(o["text"]), clean(o["key"]), clean(o["extra"])) != \
+                      (clean(p.get("text")), clean(p.get("key")), clean(p.get("extra")))
+            o.update({"pid": pid, "pos": pos, "text": clean(p.get("text")), "key": clean(p.get("key")),
+                      "extra": clean(p.get("extra"))})
+            if changed:
+                o["edited_by"], o["edited_at"] = user, ts
+            keep_rows.append(o)
+        else:
+            npid = new_id("p")
+            keep_rows.append({"pid": npid, "qid": qid, "pos": pos, "text": clean(p.get("text")),
+                              "key": clean(p.get("key")), "extra": clean(p.get("extra")),
+                              "origin_pid": p.get("origin_pid") or npid, "created_by": user, "created_at": ts,
+                              "edited_by": "", "edited_at": "", "used_in": ""})
+    bank["Parts"] = _append(P[P["qid"] != qid].reset_index(drop=True), keep_rows, P_COLS)
+    mark_dirty()
+
+
+def delete_question(bank, qid, user):
+    """Move a question and its parts to the bin."""
+    ts = now()
+    for src, dst in (("Questions", "Bin_Questions"), ("Parts", "Bin_Parts")):
+        df = bank[src]
+        rows = df[df["qid"] == qid].copy()
+        rows["deleted_by"], rows["deleted_at"] = user, ts
+        bank[dst] = _append(bank[dst], rows.to_dict("records"), SHEETS[dst])
+        bank[src] = df[df["qid"] != qid].reset_index(drop=True)
+    mark_dirty()
+
+
+def restore_question(bank, qid, user):
+    for src, dst in (("Bin_Questions", "Questions"), ("Bin_Parts", "Parts")):
+        df = bank[src]
+        rows = df[df["qid"] == qid].drop(columns=BIN_EXTRA).copy()
+        if dst == "Questions":
+            rows["edited_by"], rows["edited_at"] = user, now()
+        bank[dst] = _append(bank[dst], rows.to_dict("records"), SHEETS[dst])
+        bank[src] = df[df["qid"] != qid].reset_index(drop=True)
+    mark_dirty()
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Importers
+# ─────────────────────────────────────────────────────────────────────────────
+
+_KW = {"type": "type", "typ": "type", "title": "title", "question": "stem", "points": "points",
+       "min": "min_len", "max": "max_len", "max answers": "max_answers", "min answers": "min_answers",
+       "topic": "topic"}
+_IGNORED_KW = {"keywords", "coverage", "language", "subject", "license", "level", "typical learning time",
+               "required grading time", "difficulty index", "standard deviation", "discrimination index",
+               "distractors", "editor", "hint", "correct solution", "feedback correct answer",
+               "feedback wrong answer", "editor version", "information: alle optionalen felder aus dem type fib können auch bei den anderen typen verwendet werden.",
+               "keyword / punkte"}
+
+
+def parse_import_rows(rows, topic=""):
+    """Parse OLAT import-format rows (list of tuples). Returns (questions, skipped_types)."""
+    out, skipped, cur = [], {}, None
+
+    def close():
+        if cur and cur["type"] in TYPES:
+            out.append(cur)
+
+    for r in rows:
+        r = list(r) + [None] * 4
+        k = clean(r[0])
+        kl = k.lower()
+        if kl in ("type", "typ"):
+            close()
+            t = clean(r[1]).upper()
+            t = {"KPRIM": "KPRIM", "SC": "SC", "MC": "MC", "ESSAY": "ESSAY", "FIB": "FIB"}.get(t, t)
+            cur = {"type": t, "title": "", "stem": "", "points": "", "topic": topic, "parts": []}
+            if t not in TYPES:
+                skipped[t] = skipped.get(t, 0) + 1
+            continue
+        if cur is None or cur["type"] not in TYPES:
+            continue
+        if kl in _KW:
+            cur[_KW[kl]] = clean(r[1])
+            continue
+        if kl in _IGNORED_KW or not k and not clean(r[1]):
+            continue
+        if cur["type"] == "FIB":
+            if kl == "text":
+                cur["parts"].append({"text": clean(r[1]), "key": "TEXT", "extra": ""})
+            elif to_num(k) is not None:
+                cur["parts"].append({"text": clean(r[1]), "key": k, "extra": clean(r[2])})
+        elif k in ("+", "-") or to_num(k) is not None:
+            cur["parts"].append({"text": clean(r[1]), "key": k, "extra": ""})
+    close()
+    return out, skipped
+
+
+def _is_import_sheet(rows):
+    return sum(1 for r in rows[:400] if clean(r[0] if r else "").lower() in ("type", "typ")) >= 1
+
+
+def _is_itempool_sheet(rows):
+    hdr = [norm(v) for v in (rows[0] if rows else [])]
+    return "frage" in hdr and "option_a" in hdr
+
+
+def parse_itempool_rows(rows):
+    """Item-pool 'Items' sheet (ID, VL, Titel der Frage, Frage, Option_A-D, yearly stats)."""
+    hdr = [clean(v) for v in rows[0]]
+    col = {h: i for i, h in enumerate(hdr) if h}
+    out = []
+    years = {}
+    for h, i in col.items():
+        m = re.fullmatch(r"(?:Prüf\.|HS)\s*(\d{2})", h)
+        if m:
+            years[m.group(1)] = i
+    planned_cols = [(h, i) for h, i in col.items() if re.fullmatch(r"P\d{2}\.\d", h)]
+
+    def yearcol(yy, word):
+        for h, i in col.items():
+            if word in h and yy in h:
+                return i
+        return None
+
+    for r in rows[1:]:
+        r = list(r) + [None] * (len(hdr) - len(r))
+        if not clean(r[col.get("Frage", 0)]):
+            continue
+        parts = [{"text": clean(r[col[f"Option_{c}"]]), "key": "", "extra": ""}
+                 for c in "ABCD" if f"Option_{c}" in col and clean(r[col[f"Option_{c}"]])]
+        notes = "; ".join(f"{h}: {clean(r[col[h]])}" for h in ("Verwenden", "Angepasst", "Quiz")
+                          if h in col and clean(r[col[h]]))
+        usage = []
+        for yy, i in years.items():
+            v = to_num(r[i])
+            if v:
+                usage.append({"exam": f"Item pool 20{yy} · Prüfung {int(v)}", "status": "used",
+                              "n": to_num(r[yearcol(yy, 'Versuche')]) if yearcol(yy, 'Versuche') is not None else None,
+                              "difficulty": to_num(r[yearcol(yy, 'Leichtigkeit')]) if yearcol(yy, 'Leichtigkeit') is not None else None,
+                              "discrimination": to_num(r[yearcol(yy, 'Trenn')]) if yearcol(yy, 'Trenn') is not None else None,
+                              "recorded_by": "item pool import"})
+        for h, i in planned_cols:
+            if to_num(r[i]):
+                yy, n = re.fullmatch(r"P(\d{2})\.(\d)", h).groups()
+                usage.append({"exam": f"Item pool 20{yy} · Prüfung {n}", "status": "planned",
+                              "recorded_by": "item pool import"})
+        vl = clean(r[col["VL"]]) if "VL" in col else ""
+        out.append({"type": "KPRIM", "title": clean(r[col.get("Titel der Frage", 0)]),
+                    "stem": clean(r[col["Frage"]]), "points": "", "topic": f"VL {vl}" if vl else "",
+                    "legacy_id": clean(r[col["ID"]]) if "ID" in col else "", "notes": notes,
+                    "parts": parts, "usage": usage})
+    return out
+
+
+def parse_question_workbook(file_bytes):
+    """Any uploaded question file -> (questions, report). Handles OLAT import-format sheets
+    (one or many) and item-pool 'Items' sheets. Import-format sheets are parsed first so that
+    their correct answers are available when item-pool rows are merged in."""
+    import openpyxl
+    wb = openpyxl.load_workbook(io.BytesIO(file_bytes), data_only=True, read_only=True)
+    imp, pool, report = [], [], {"sheets": [], "skipped_types": {}}
+    for ws in wb.worksheets:
+        rows = [tuple(r) for r in ws.iter_rows(values_only=True)]
+        if not rows:
+            continue
+        if _is_itempool_sheet(rows):
+            qs = parse_itempool_rows(rows)
+            pool += qs
+            report["sheets"].append((ws.title, "item pool", len(qs)))
+        elif _is_import_sheet(rows):
+            m = re.fullmatch(r"\s*VL\s*(\d+)\s*", ws.title)
+            qs, sk = parse_import_rows(rows, topic=f"VL {m.group(1)}" if m else "")
+            for t, n in sk.items():
+                report["skipped_types"][t] = report["skipped_types"].get(t, 0) + n
+            imp += [dict(q, _sheet=ws.title) for q in qs]
+            report["sheets"].append((ws.title, "OLAT import format", len(qs)))
+    report["keys_filled"] = _fill_pool_keys(pool, imp)
+    return imp + pool, report
+
+
+def _fill_pool_keys(pool, imp, cutoff=0.85):
+    """Item-pool rows carry no +/- keys; copy them from the closest import-format version
+    (stem and statement wording similar >= cutoff). Returns number of statements filled."""
+    import difflib
+    by_stem = {}
+    for q in imp:
+        if q["type"] == "KPRIM":
+            by_stem.setdefault(norm(q["stem"]), []).append(q)
+    stems = list(by_stem)
+    filled = 0
+    for p in pool:
+        s = norm(p["stem"])
+        cands = by_stem.get(s) or [q for m in difflib.get_close_matches(s, stems, n=3, cutoff=cutoff)
+                                   for q in by_stem[m]]
+        for part in p["parts"]:
+            if part["key"]:
+                continue
+            best, score = None, cutoff
+            for q in cands:
+                for qp in q["parts"]:
+                    r = difflib.SequenceMatcher(None, norm(part["text"]), norm(qp["text"])).ratio()
+                    if r >= score and qp["key"] in ("+", "-"):
+                        best, score = qp["key"], r
+            if best:
+                part["key"] = best
+                filled += 1
+    return filled
+
+
+def _sig_map(bank):
+    """signature -> qid for all archive questions (one pass)."""
+    Q, P = bank["Questions"], bank["Parts"]
+    texts = {}
+    if not P.empty:
+        Ps = P.sort_values(["qid", "pos"])
+        for qid, g in Ps.groupby("qid", sort=False):
+            texts[qid] = list(zip(g["text"], g["key"]))
+    out = {}
+    for qid, t, stem in zip(Q["qid"], Q["type"], Q["stem"]):
+        parts = [{"text": a, "key": k} for a, k in texts.get(qid, [])]
+        out.setdefault(signature(t, stem, parts), qid)
+    return out
+
+
+def import_questions(bank, questions, user, source):
+    """Bulk version of add_question: one duplicate index, one concat. Returns (added, merged)."""
+    sigs = _sig_map(bank)
+    ts = now()
+    q_rows, p_rows, u_rows, new_by_qid = [], [], [], {}
+    existing_merge = []
+    added = merged = 0
+    for qd in questions:
+        sig = signature(qd.get("type"), qd.get("stem"), qd.get("parts", []))
+        qid = sigs.get(sig) if (sig[1] or sig[2]) else None
+        if qid:
+            merged += 1
+            if qid in new_by_qid:  # duplicate within this upload: fill gaps in the pending rows
+                row, prows = new_by_qid[qid]
+                for c in ("title", "points", "topic", "legacy_id", "min_len", "max_len", "notes"):
+                    if clean(qd.get(c)) and not clean(row.get(c)):
+                        row[c] = qd.get(c)
+                for pr, p in zip(prows, qd.get("parts", [])):
+                    if clean(p.get("key")) and not pr["key"]:
+                        pr["key"] = clean(p.get("key"))
+                for u in qd.get("usage", []):
+                    if not any(x["exam"] == u["exam"] and x["qid"] == qid for x in u_rows):
+                        u_rows.append(dict({c: u.get(c) for c in U_COLS}, qid=qid,
+                                           recorded_by=u.get("recorded_by", user), recorded_at=ts))
+            else:
+                existing_merge.append((qid, qd))
+            continue
+        qid = new_id("q")
+        added += 1
+        row = {c: qd.get(c, "") for c in Q_COLS}
+        row.update({"qid": qid, "source": source, "created_by": user, "created_at": ts,
+                    "edited_by": "", "edited_at": "", "used_in": "", "planned_in": ""})
+        prows = []
+        for i, p in enumerate(qd.get("parts", []), start=1):
+            pid = new_id("p")
+            prows.append({"pid": pid, "qid": qid, "pos": i, "text": clean(p.get("text")), "key": clean(p.get("key")),
+                          "extra": clean(p.get("extra")), "origin_pid": p.get("origin_pid") or pid,
+                          "created_by": user, "created_at": ts, "edited_by": "", "edited_at": "", "used_in": ""})
+        for u in qd.get("usage", []):
+            u_rows.append(dict({c: u.get(c) for c in U_COLS}, qid=qid,
+                               recorded_by=u.get("recorded_by", user), recorded_at=ts))
+        q_rows.append(row)
+        p_rows += prows
+        new_by_qid[qid] = (row, prows)
+        sigs[sig] = qid
+    bank["Questions"] = _append(bank["Questions"], q_rows, Q_COLS)
+    bank["Parts"] = _append(bank["Parts"], p_rows, P_COLS)
+    bank["Usage"] = _append(bank["Usage"], u_rows, U_COLS)
+    for qid, qd in existing_merge:
+        _merge_into(bank, qid, qd, user)
+        _add_usage(bank, qid, qd.get("usage", []), user)
+    if added or merged:
+        mark_dirty()
+    return added, merged
+
+
+def statements_table(bank, qids):
+    """All non-text parts of the given questions, with question title (vectorised)."""
+    P, Q = bank["Parts"], bank["Questions"]
+    P = P[P["qid"].isin(set(qids)) & (P["key"] != "TEXT")]
+    t = Q.set_index("qid")["title"]
+    return P.assign(title=P["qid"].map(t)).sort_values(["qid", "pos"])
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# OLAT results -> usage
+# ─────────────────────────────────────────────────────────────────────────────
+
+def parse_olat_items(file_bytes):
+    """Item list of an OLAT results export, in exam order:
+    [{title, type, olat_id, section, cols: {'points': col, 'parts': [col,...]}}]"""
+    raw = pd.read_excel(io.BytesIO(file_bytes), header=None, sheet_name=None)
+    res = raw[list(raw)[0]]
+    r0, r1 = res.iloc[0].tolist(), res.iloc[1].tolist()
+    info = []
+    if "Zusaetzliche Informationen" in raw:
+        z = raw["Zusaetzliche Informationen"]
+        for _, r in z.iloc[2:].iterrows():
+            if clean(r.iloc[2]):
+                info.append({"olat_id": clean(r.iloc[1]), "title": clean(r.iloc[2]),
+                             "type": OLAT_TYPE.get(norm(r.iloc[3]), clean(r.iloc[3]).upper())})
+    items, section = [], ""
+    starts = [i for i, v in enumerate(r0) if isinstance(v, str) and v.strip()]
+    for n, i in enumerate(starts):
+        name = r0[i].strip()
+        if name.startswith("Sektion"):
+            section = name.replace("Sektion", "").strip().strip('"“”')
+            continue
+        if name in ("Kurs", "Test"):
+            continue
+        end = starts[n + 1] if n + 1 < len(starts) else len(r0)
+        sub = {j: clean(r1[j]) for j in range(i, end)}
+        pts = next((j for j, s in sub.items() if s == "Pkt"), None)
+        parts = [j for j, s in sub.items() if re.fullmatch(r"\d+_(KP|SC|MC)\d+", s)]
+        items.append({"title": name, "section": section, "cols": {"points": pts, "parts": parts}})
+    # attach type / id from info sheet, by order of title occurrence
+    seen = {}
+    for it in items:
+        k = seen.get(it["title"], 0)
+        seen[it["title"]] = k + 1
+        same = [x for x in info if x["title"] == it["title"]]
+        if k < len(same):
+            it.update({"olat_id": same[k]["olat_id"], "type": same[k]["type"]})
+        else:
+            it.update({"olat_id": "", "type": ""})
+    data = res.iloc[2:].reset_index(drop=True)
+    return items, data
+
+
+def _occurrence_match(items, candidates):
+    """Match result items to candidate question dicts by title, k-th occurrence to k-th occurrence.
+    candidates: list of (title, payload). Returns list aligned with items (payload or None)."""
+    pools = {}
+    for t, payload in candidates:
+        pools.setdefault(norm(t), []).append(payload)
+    out = []
+    for it in items:
+        lst = pools.get(norm(it["title"]), [])
+        out.append(lst.pop(0) if lst else None)
+    return out
+
+
+def planned_exams(bank):
+    U = bank["Usage"]
+    if U.empty:
+        return []
+    return sorted(U.loc[U["status"] == "planned", "exam"].dropna().unique())
+
+
+def record_results(bank, file_bytes, label, user, wording=None, planned=None, exclude=("testuser", "res-user")):
+    """Link an OLAT results export to archive questions and record 'used' usage.
+    wording: list of question dicts from a wording upload (optional)
+    planned: label of a planned exam in the archive whose questions this export belongs to (optional)
+    Returns a report dict."""
+    items, data = parse_olat_items(file_bytes)
+    first = {c: i for i, c in enumerate(pd.read_excel(io.BytesIO(file_bytes), header=None, nrows=2).iloc[1])}
+    if "Vorname" in first:
+        data = data[~data.iloc[:, first["Vorname"]].astype(str).isin(exclude)]
+    if "Matrikelnummer" in first:
+        data = data[data.iloc[:, first["Matrikelnummer"]].notna()]
+    rep = {"matched_wording": 0, "matched_planned": 0, "matched_title": 0, "created": 0, "items": len(items)}
+
+    # 1. candidate question ids per item
+    qids = [None] * len(items)
+    if wording:
+        ids = [add_question(bank, q, user, "wording upload")[0] for q in wording]
+        m = _occurrence_match(items, [(q["title"], qid) for q, qid in zip(wording, ids)])
+        for i, v in enumerate(m):
+            if v and not qids[i]:
+                qids[i] = v
+                rep["matched_wording"] += 1
+    if planned:
+        U = bank["Usage"]
+        pl = U[(U["exam"] == planned) & (U["status"] == "planned") & U["pid"].isna()].sort_values("order")
+        cands = [(r["olat_title"] or _title(bank, r["qid"]), r["qid"]) for _, r in pl.iterrows()]
+        for i, v in enumerate(_occurrence_match(items, cands)):
+            if v and not qids[i]:
+                qids[i] = v
+                rep["matched_planned"] += 1
+    Q = bank["Questions"]
+    for i, it in enumerate(items):
+        if qids[i]:
+            continue
+        hits = Q[Q["title"].map(norm) == norm(it["title"])]
+        if len(hits) == 1:
+            qids[i] = hits["qid"].iloc[0]
+            rep["matched_title"] += 1
+        else:
+            qids[i], _ = add_question(bank, {"type": it["type"], "title": it["title"], "stem": "",
+                                             "topic": it["section"], "parts": []}, user, "OLAT results")
+            rep["created"] += 1
+
+    # 2. usage rows (replace planned rows of this exam)
+    U = bank["Usage"]
+    if planned:
+        U = U[~((U["exam"] == planned) & (U["status"] == "planned"))]
+    U = U[~((U["exam"] == label) & (U["status"] == "used"))]
+    rows, ts = [], now()
+    for order, (it, qid) in enumerate(zip(items, qids), start=1):
+        pts = pd.to_numeric(data.iloc[:, it["cols"]["points"]], errors="coerce") if it["cols"]["points"] is not None else pd.Series(dtype=float)
+        rows.append({"qid": qid, "pid": None, "origin_pid": None, "exam": label, "status": "used", "order": order,
+                     "olat_title": it["title"], "n": int(pts.notna().sum()),
+                     "mean": round(float(pts.mean()), 3) if pts.notna().any() else None,
+                     "max": float(pts.max()) if pts.notna().any() else None,
+                     "recorded_by": user, "recorded_at": ts})
+        parts = [p for p in question_dict(bank, qid)["parts"] if p["key"] != "TEXT"]
+        for p, c in zip(parts, it["cols"]["parts"]):
+            resp = data.iloc[:, c].map(clean)
+            answered = resp[resp != ""]
+            pct = None
+            if p["key"] in ("+", "-") and len(answered):
+                pct = round(float((answered == p["key"]).mean()), 3)
+            rows.append({"qid": qid, "pid": p["pid"], "origin_pid": p["origin_pid"], "exam": label, "status": "used",
+                         "order": order, "olat_title": it["title"], "n": int(len(answered)), "pct_correct": pct,
+                         "recorded_by": user, "recorded_at": ts})
+    bank["Usage"] = _append(U.reset_index(drop=True), rows, U_COLS)
+    mark_dirty()
+    return rep
+
+
+def _title(bank, qid):
+    Q = bank["Questions"]
+    s = Q.loc[Q["qid"] == qid, "title"]
+    return s.iloc[0] if len(s) else ""
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Generator: commit a built exam to the archive as 'planned'
+# ─────────────────────────────────────────────────────────────────────────────
+
+def _same_as_source(bank, eq):
+    srcs = {p.get("src_qid") for p in eq["parts"]} | ({eq.get("src_qid")} if eq.get("src_qid") else set())
+    srcs.discard(None)
+    if len(srcs) != 1:
+        return None
+    qid = srcs.pop()
+    if qid not in set(bank["Questions"]["qid"]):
+        return None
+    src = question_dict(bank, qid)
+    same = (norm(src["stem"]) == norm(eq["stem"]) and src["type"] == eq["type"]
+            and [(norm(p["text"]), p["key"]) for p in src["parts"]] ==
+            [(norm(p["text"]), clean(p["key"])) for p in eq["parts"]])
+    return qid if same else None
+
+
+def commit_planned(bank, exam_questions, label, user):
+    """Store new/changed generator questions in the archive and mark all as planned for `label`."""
+    U = bank["Usage"]
+    bank["Usage"] = U[~((U["exam"] == label) & (U["status"] == "planned"))].reset_index(drop=True)
+    rows, ts, new = [], now(), 0
+    for order, eq in enumerate(exam_questions, start=1):
+        qid = _same_as_source(bank, eq)
+        if not qid:
+            srcs = sorted({p.get("src_qid") for p in eq["parts"] if p.get("src_qid")} | ({eq.get("src_qid")} - {None, ""}))
+            qd = {k: eq.get(k, "") for k in ("type", "title", "stem", "points", "topic", "min_len", "max_len")}
+            qd["derived_from"] = ", ".join(srcs)
+            qd["parts"] = [{"text": p["text"], "key": p["key"], "extra": p.get("extra", ""),
+                            "origin_pid": p.get("origin_pid")} for p in eq["parts"]]
+            qid, created = add_question(bank, qd, user, "generator")
+            new += created
+        rows.append({"qid": qid, "exam": label, "status": "planned", "order": order, "olat_title": eq["title"],
+                     "recorded_by": user, "recorded_at": ts})
+        for p in parts_of(bank, qid).itertuples():
+            rows.append({"qid": qid, "pid": p.pid, "origin_pid": p.origin_pid, "exam": label, "status": "planned",
+                         "order": order, "olat_title": eq["title"], "recorded_by": user, "recorded_at": ts})
+    bank["Usage"] = _append(bank["Usage"], rows, U_COLS)
+    mark_dirty()
+    return new
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Exporters
+# ─────────────────────────────────────────────────────────────────────────────
+
+def export_olat_xlsx(exam_questions):
+    """Department OLAT import format (Typ / Title / Question / Points / answer lines)."""
+    rows = []
+    for q in exam_questions:
+        rows += [["Typ", q["type"]], ["Title", q["title"]], ["Question", q["stem"]],
+                 ["Points", clean(q.get("points")) or "1"]]
+        if q["type"] == "ESSAY":
+            if clean(q.get("min_len")):
+                rows.append(["Min", clean(q["min_len"])])
+            if clean(q.get("max_len")):
+                rows.append(["Max", clean(q["max_len"])])
+        elif q["type"] == "FIB":
+            for p in q["parts"]:
+                if p["key"] == "TEXT":
+                    rows.append(["Text", p["text"]])
+                else:
+                    rows.append([p["key"] or "1", p["text"], p.get("extra", "")])
+        else:
+            if q["type"] == "MC":
+                rows += [["Max answers", str(len(q["parts"]))], ["Min answers", "1"]]
+            for p in q["parts"]:
+                rows.append([p["key"], p["text"]])
+    df = pd.DataFrame(rows)
+    buf = io.BytesIO()
+    with pd.ExcelWriter(buf, engine="openpyxl") as w:
+        df.to_excel(w, index=False, header=False, sheet_name="Import")
+    return buf.getvalue()
+
+
+DEFAULT_HINTS = {
+    "KPRIM": ("KPrim", "Kreuzen Sie zutreffende Antworten an. Es können zwischen null und vier der "
+                       "Antwortmöglichkeiten richtig sein."),
+    "SC": ("Single Choice", "Kreuzen Sie die eine zutreffende Antwort an."),
+    "MC": ("Multiple Choice", "Kreuzen Sie alle zutreffenden Antworten an."),
+    "FIB": ("Lückentext", "Füllen Sie die Lücken aus."),
+    "ESSAY": ("Offene Fragen", "Beantworten Sie die Fragen in ganzen Sätzen."),
+}
+TEMPLATE_PATH = "templates/olat_word_template.docx"
+
+
+def export_docx(exam_title, exam_questions, solutions=False, hints=None):
+    """Word file in the layout of OLAT's own Word export (question or solutions version)."""
+    import docx
+    from docx.oxml.ns import qn
+    hints = hints or {}
+    doc = docx.Document(TEMPLATE_PATH)
+    body = doc.element.body
+    sect = body[-1]
+    proto = [e for e in body.iterchildren() if e is not sect]
+    P = {"title": proto[0], "section": proto[1], "hint": proto[2], "qhead": proto[3], "stem": proto[4],
+         "table": proto[5], "blank": proto[6], "fib_text": proto[13], "fib_ans": proto[14]}
+    for e in proto:
+        body.remove(e)
+    rel = {r.target_ref: rid for rid, r in doc.part.rels.items() if "image" in r.reltype}
+    ON, OFF = rel["media/image1.png"], rel["media/image2.png"]
+
+    def add(el):
+        e = copy.deepcopy(el)
+        sect.addprevious(e)
+        return e
+
+    def set_runs(p_el, texts):
+        """Put texts into the first len(texts) runs of a paragraph, drop the rest (incl. math)."""
+        runs = p_el.findall(qn("w:r"))
+        for child in list(p_el):
+            if child.tag not in (qn("w:pPr"), qn("w:r")):
+                p_el.remove(child)
+        for i, r in enumerate(runs):
+            if i < len(texts):
+                ts = r.findall(qn("w:t"))
+                for t in ts[1:]:
+                    r.remove(t)
+                ts[0].text = texts[i]
+                ts[0].set("{http://www.w3.org/XML/1998/namespace}space", "preserve")
+            else:
+                p_el.remove(r)
+
+    def para(proto_el, text):
+        e = add(proto_el)
+        set_runs(e, [text])
+        return e
+
+    for s in doc.sections:
+        for p in s.header.paragraphs:
+            for r in p.runs:
+                if "EXAM_TITLE" in r.text:
+                    r.text = exam_title
+    para(P["title"], exam_title)
+
+    current = None
+    for q in exam_questions:
+        t = q["type"]
+        if t != current:
+            current = t
+            head, hint = DEFAULT_HINTS[t]
+            head, hint = hints.get(t, (head, hint))
+            para(P["section"], head)
+            h = add(P["hint"])
+            set_runs(h, ["Bearbeitungshinweis:\xa0 ", hint])
+        qh = add(P["qhead"])
+        set_runs(qh, [q["title"], " ", f"({TYPE_LABEL[t]}) - {clean(q.get('points')) or '1'}"])
+        if t == "FIB":
+            segs = []
+            for p in q["parts"]:
+                segs.append(p["text"] if p["key"] == "TEXT" else "__________")
+            para(P["stem"], q["stem"]) if clean(q.get("stem")) else None
+            para(P["stem"], " ".join(segs))
+            if solutions:
+                for p in q["parts"]:
+                    if p["key"] != "TEXT":
+                        para(P["fib_ans"], p["text"].replace(";", ", "))
+            add(P["blank"])
+        elif t == "ESSAY":
+            para(P["stem"], q["stem"])
+            for _ in range(6):
+                add(P["blank"])
+        else:
+            para(P["stem"], q["stem"])
+            tbl = add(P["table"])
+            rows = tbl.findall(qn("w:tr"))
+            header, proto_row = rows[0], rows[1]
+            for r in rows[1:]:
+                tbl.remove(r)
+            if t != "KPRIM":  # one checkbox column
+                for tr in (header, proto_row):
+                    tcs = tr.findall(qn("w:tc"))
+                    tr.remove(tcs[2])
+                hdr_t = header.findall(qn("w:tc"))[1].findall(".//" + qn("w:t"))
+                if hdr_t:
+                    hdr_t[0].text = "Antwort"
+                    for x in hdr_t[1:]:
+                        x.text = ""
+                grid = tbl.find(qn("w:tblGrid"))
+                if grid is not None and len(grid) > 2:
+                    grid.remove(grid[-1])
+            for p in q["parts"]:
+                tr = copy.deepcopy(proto_row)
+                tcs = tr.findall(qn("w:tc"))
+                tps = tcs[0].findall(qn("w:p"))
+                for extra_p in tps[1:]:
+                    tcs[0].remove(extra_p)
+                set_runs(tps[0], [p["text"]])
+                if t == "KPRIM":
+                    marks = [p["key"] == "+", p["key"] == "-"]
+                else:
+                    marks = [to_num(p["key"]) is not None and to_num(p["key"]) > 0]
+                for tc, on in zip(tcs[1:], marks):
+                    for blip in tc.iter("{http://schemas.openxmlformats.org/drawingml/2006/main}blip"):
+                        blip.set(qn("r:embed"), ON if (solutions and on) else OFF)
+                tbl.append(tr)
+            add(P["blank"])
+    # unique drawing ids
+    for i, dp in enumerate(body.iter("{http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing}docPr"), 1):
+        dp.set("id", str(i))
+    for i, cp in enumerate(body.iter("{http://schemas.openxmlformats.org/drawingml/2006/picture}cNvPr"), 1):
+        cp.set("id", str(1000 + i))
+    buf = io.BytesIO()
+    doc.save(buf)
+    return buf.getvalue()
+
+
+def validate(q):
+    """Warnings for a generator question."""
+    w, t, parts = [], q["type"], [p for p in q["parts"] if p.get("key") != "TEXT"]
+    if not clean(q.get("title")):
+        w.append("no title")
+    if not clean(q.get("stem")) and t != "FIB":
+        w.append("no question text")
+    if t == "KPRIM":
+        if len(parts) != 4:
+            w.append(f"KPrim needs 4 statements (has {len(parts)})")
+        if any(p["key"] not in ("+", "-") for p in parts):
+            w.append("every statement needs + or -")
+    if t == "SC":
+        if sum(1 for p in parts if to_num(p["key"]) and to_num(p["key"]) > 0) != 1:
+            w.append("SC needs exactly one correct option")
+    if t == "MC" and not any(to_num(p["key"]) and to_num(p["key"]) > 0 for p in parts):
+        w.append("MC needs at least one correct option")
+    if t == "FIB" and not parts:
+        w.append("no gaps")
+    return w

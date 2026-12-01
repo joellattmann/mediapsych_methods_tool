@@ -13,11 +13,13 @@
     import { mount } from "https://cdn.jsdelivr.net/npm/@stlite/browser@1.13.0/build/stlite.js";
     mount(
       {
-        requirements: ["pandas", "numpy", "matplotlib", "openpyxl"],
+        requirements: ["pandas", "numpy", "matplotlib", "openpyxl", "python-docx", "streamlit-sortables"],
         entrypoint: "tool.py",
         files: {
           "tool.py": { url: "./tool.py" },
           "core.py": { url: "./core.py" },
+          "qbank.py": { url: "./qbank.py" },
+          "templates/olat_word_template.docx": { url: "./templates/olat_word_template.docx" },
           "sidebar.py": { url: "./sidebar.py" },
           "styles.py": { url: "./styles.py" },
           "tabs/__init__.py": { url: "./tabs/__init__.py" },

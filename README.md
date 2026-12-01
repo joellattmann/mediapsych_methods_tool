@@ -49,13 +49,13 @@ mediapsych_methods_tool/
     └── config.toml
 ```
 
-## First-time use
+## Workflow
 
-1. In the sidebar, upload your current **archive.xlsx** (or leave empty to start a new archive)
-2. Fill in **exam metadata** (name, semester, type) before uploading files
-3. Upload your **OLAT results export** (.xlsx) and **email list** (.xlsx)
-4. Set **max points per section**, configure grade cutoffs, and optionally award the Kulanzpunkt
-5. Click **Save current exam to archive** to store the questions
+1. **Your name**: enter it in the sidebar. Every archive change is stored with editor and timestamp.
+2. **Archive**: upload your `exam_archive.zip` (or start empty). Upload question files (OLAT import-format sheets or an item pool); everything is added to the archive and duplicates are merged.
+3. **Grading**: upload the OLAT results export and the e-mail list, set max points and cutoffs, optionally award the Kulanzpunkt.
+4. **Record in archive** (sidebar section 7): links the results to archive questions, via an optional wording file, a planned exam from the generator, or the title, and marks them as *used* with per-question and per-statement stats.
+5. **Save**: click **💾 Save exam_archive.zip** in the sidebar before closing the tab.
 
 ## Tabs
 
@@ -64,26 +64,31 @@ mediapsych_methods_tool/
 | **Overall Exam Results** | Grade distribution chart, failing students, Kulanzpunkt eligibility |
 | **Student Results** | Full table of individual results |
 | **Automail & Thunderbird** | Download mail-merge CSV; generate and copy Thunderbird template |
-| **Exam Archive** | Browse all saved questions, add questions manually, delete entries |
-| **Exam Generator** | Filter and select questions from the archive to build a new exam, download as Excel |
+| **Exam Archive** | Browse/filter questions, edit question and statements, delete to bin, restore, add manually, usage history |
+| **Exam Generator** | Pick whole questions or single statements, drag to reorder and mix, edit inline, export OLAT import file + Word (questions / solutions) |
 
-## Files needed
+## Archive file
 
-| File | Description |
-|------|-------------|
-| OLAT results export | Downloaded from OLAT as `.xlsx` — the main exam results file |
-| Email list | An `.xlsx` file with columns `Matrikelnummer` and `E-Mail` |
+`exam_archive.zip` contains:
 
-## Archive
+```
+archive.xlsx            Questions · Parts · Usage · Bin_Questions · Bin_Parts
+results_originals/      every OLAT results export recorded
+questions_originals/    every question / wording file uploaded
+```
 
-The archive is a single `archive.xlsx` file. Upload it at the start of a session; all edits (saving an exam, manual adds, deletions) are held in the browser tab only. **Download `archive.xlsx` from the Exam Archive tab before closing or reloading**, and keep the master copy on the team's shared drive.
+- **Questions / Parts**: one row per question and per statement (KPrim `+`/`-`, SC/MC points, FIB gaps), with `created_by/at`, `edited_by/at`, `used_in`, `planned_in`.
+- **Usage**: one row per question or statement and exam, with status `planned` (exported from the generator) or `used` (OLAT results recorded), plus n, mean, max, % correct.
+- **Bin**: deleted questions; restorable from the Exam Archive tab.
+
+Statements keep their identity (`origin_pid`) when mixed into new questions, so their history follows them.
+
+Keep the master copy on the team's shared drive. Set your browser to ask where to save downloads, so the zip lands there directly.
+
+## Supported question types
+
+KPrim, Single Choice, Multiple Choice, Essay (Freitext), Fill-in-the-blank (Lückentext). Other OLAT types are skipped on import (reported in the sidebar).
 
 ## Dependencies
 
-```
-streamlit
-pandas
-numpy
-matplotlib
-openpyxl
-```
+See `requirements.txt`.
