@@ -51,17 +51,18 @@ mediapsych_methods_tool/
 
 ## Workflow
 
-1. **Your name**: enter it in the sidebar. Every archive change is stored with editor and timestamp.
-2. **Archive**: upload your `exam_archive.zip` (or start empty). Upload question files (OLAT import-format sheets or an item pool); everything is added to the archive and duplicates are merged.
-3. **Grading**: upload the OLAT results export and the e-mail list, set max points and cutoffs, optionally award the Kulanzpunkt.
-4. **Record in archive** (sidebar section 7): links the results to archive questions, via an optional wording file, a planned exam from the generator, or the title, and marks them as *used* with per-question and per-statement stats.
-5. **Save**: click **💾 Save exam_archive.zip** in the sidebar before closing the tab.
+1. **Your name** (optional): every archive change is stored with editor and timestamp.
+2. **Archive** (section 1): upload your `archive.xlsx`, or start empty.
+3. **Question files** (optional, section 3): OLAT import-format sheets or an item pool. Everything is added to the archive and duplicates are merged.
+4. **Grading**: upload the OLAT results export and the e-mail list. Max points are detected per question (override possible); set cutoffs, optionally award the Kulanzpunkt.
+5. **Archive link** (automatic): as soon as exam name and semester are set, the results are added to the archive as *used*. Pick under "Where do this exam's questions come from?" whether to link via a Generator exam, a question-file sheet, or the OLAT title.
+6. **Save**: click **💾 Save archive.xlsx** in the sidebar before closing the tab.
 
 ## Tabs
 
 | Tab | What it does |
 |-----|-------------|
-| **Overall Exam Results** | Grade distribution chart, failing students, Kulanzpunkt eligibility |
+| **Overall Exam Results** | *Grades*: distribution chart, failing students, Kulanzpunkt (old/new points and grade). *Item analysis*: difficulty and discrimination per question and per statement |
 | **Student Results** | Full table of individual results |
 | **Automail & Thunderbird** | Download mail-merge CSV; generate and copy Thunderbird template |
 | **Exam Archive** | Browse/filter questions, edit question and statements, delete to bin, restore, add manually, usage history |
@@ -69,13 +70,7 @@ mediapsych_methods_tool/
 
 ## Archive file
 
-`exam_archive.zip` contains:
-
-```
-archive.xlsx            Questions · Parts · Usage · Bin_Questions · Bin_Parts
-results_originals/      every OLAT results export recorded
-questions_originals/    every question / wording file uploaded
-```
+`archive.xlsx` has five sheets: Questions · Parts · Usage · Bin_Questions · Bin_Parts.
 
 - **Questions / Parts**: one row per question and per statement (KPrim `+`/`-`, SC/MC points, FIB gaps), with `created_by/at`, `edited_by/at`, `used_in`, `planned_in`.
 - **Usage**: one row per question or statement and exam, with status `planned` (exported from the generator) or `used` (OLAT results recorded), plus n, mean, max, % correct.
@@ -83,7 +78,7 @@ questions_originals/    every question / wording file uploaded
 
 Statements keep their identity (`origin_pid`) when mixed into new questions, so their history follows them.
 
-Keep the master copy on the team's shared drive. Set your browser to ask where to save downloads, so the zip lands there directly.
+Keep the master copy on the team's shared drive. Set your browser to ask where to save downloads, so the file lands there directly.
 
 ## Supported question types
 

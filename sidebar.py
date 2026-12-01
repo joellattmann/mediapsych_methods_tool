@@ -14,7 +14,7 @@ import qbank as qb
 import streamlit.components.v1 as components
 from styles import _dept_b64, _uzh_b64
 
-EXPORT = ['label', 'EXAM', 'archive_dir_input', 'archive_ok', 'bins', 'emails', 'files_loaded', 'full_points', 'grades', 'maxpoints', 'results', 'sections', '_show_arc_status']
+EXPORT = ['label', 'olat_items', 'olat_data', 'matches', 'award_kp', 'sb_exam_name', 'sb_semester', 'EXAM', 'archive_dir_input', 'archive_ok', 'bins', 'emails', 'files_loaded', 'full_points', 'grades', 'maxpoints', 'results', 'sections', '_show_arc_status']
 
 
 def render():
@@ -32,8 +32,8 @@ def render():
     st.header("Setup")
 
     # ── 0. Editor ─────────────────────────────────────────────────────────────
-    st.text_input("Your name", key="editor_name", placeholder="e.g. Joël Lattmann",
-                  help="Stored with every archive edit (edited_by / created_by).")
+    st.text_input("Your name", key="editor_name", placeholder="e.g. Max Mustermann",
+                  help="Optional. Stored with every archive edit (edited_by / created_by); empty = unknown.")
     if not (st.session_state.get("editor_name") or "").strip():
         st.caption("⚠️ Enter your name so archive edits are attributed.")
 
@@ -42,9 +42,8 @@ def render():
     archive_dir_input = ""  # no filesystem: the archive lives in this browser tab
     bank = qb.get_bank()
     archive_upload = st.file_uploader(
-        "exam_archive.zip (optional)", type=["zip", "xlsx"], key="archive_upload",
-        help="Upload your saved archive. Leave empty to start a new one. "
-             "A bare archive.xlsx (also the old format) works too.",
+        "archive.xlsx (optional)", type=["xlsx"], key="archive_upload",
+        help="Upload your saved archive. Leave empty to start a new one. Old-format archives are converted.",
     )
     if archive_upload is not None:
         _sig = (archive_upload.name, archive_upload.size)
@@ -59,31 +58,6 @@ def render():
             except Exception as e:
                 st.error(f"Could not read archive: {e}")
 
-    qfiles = st.file_uploader(
-        "Question files (optional)", type=["xlsx"], accept_multiple_files=True, key="qfiles",
-        help="OLAT import-format sheets (wording) or an item pool. Everything is added to the archive; "
-             "duplicates are merged.",
-    )
-    done = st.session_state.setdefault("imported_sigs", {})
-    for f in qfiles or []:
-        _sig = f"{f.name}:{f.size}"
-        if _sig not in done:
-            try:
-                qs, rep = qb.parse_question_workbook(f.getvalue())
-                added, merged = qb.import_questions(qb.get_bank(), qs, qb.editor_name(), f"file: {f.name}")
-                qb.keep_original("questions_originals", f.name, f.getvalue())
-                done[_sig] = (added, merged, rep)
-            except Exception as e:
-                done[_sig] = (0, 0, {"error": str(e)})
-        added, merged, rep = done[_sig]
-        if "error" in rep:
-            st.error(f"{f.name}: {rep['error']}")
-        else:
-            msg = f"{f.name}: {added} new, {merged} already in archive"
-            if rep.get("skipped_types"):
-                msg += " · skipped unsupported types: " + ", ".join(f"{k} ({v})" for k, v in rep["skipped_types"].items())
-            st.caption("✅ " + msg)
-
     archive_ok = True
     _arc_status = st.empty()  # filled at end of script so it reflects this run's edits
 
@@ -94,10 +68,10 @@ def render():
             nq = len(b["Questions"])
             st.caption(f"{nq} question(s) · {len(b['Parts'])} statement(s) · {len(b['Bin_Questions'])} in bin"
                        if nq else "Archive is empty (new archive).")
-            st.download_button("💾 Save exam_archive.zip" + (" (unsaved changes)" if dirty else ""),
-                               data=qb.archive_zip_bytes(), file_name="exam_archive.zip",
+            st.download_button("💾 Save archive.xlsx" + (" (unsaved changes)" if dirty else ""),
+                               data=qb.cached_xlsx(), file_name="archive.xlsx",
                                type="primary" if dirty else "secondary", key="save_archive_sb",
-                               mime="application/zip",
+                               mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                                on_click=lambda: st.session_state.update(archive_dirty=False),
                                use_container_width=True)
         # warn before closing the tab with unsaved changes
@@ -129,31 +103,83 @@ def render():
     st.subheader("3. Load files")
     results_file = st.file_uploader("Results (OLAT export .xlsx)", type=["xlsx"])
     emails_file  = st.file_uploader("E-Mail list (.xlsx)", type=["xlsx"])
+    qfiles = st.file_uploader(
+        "Question files (optional)", type=["xlsx"], accept_multiple_files=True, key="qfiles",
+        help="OLAT import-format sheets (question wording) or an item pool. Everything is added to the "
+             "archive; duplicates are merged.",
+    )
+    done = st.session_state.setdefault("imported_sigs", {})
+    wording_sheets = {}  # "file › sheet" -> question dicts, used to link results to wording
+    for f in qfiles or []:
+        _sig = f"{f.name}:{f.size}"
+        if _sig not in done:
+            try:
+                qs, rep = qb.parse_question_workbook(f.getvalue())
+                added, merged = qb.import_questions(qb.get_bank(), qs, qb.editor_name(), f"file: {f.name}")
+                done[_sig] = (added, merged, rep, qs)
+            except Exception as e:
+                done[_sig] = (0, 0, {"error": str(e)}, [])
+        added, merged, rep, qs = done[_sig]
+        if "error" in rep:
+            st.error(f"{f.name}: {rep['error']}")
+            continue
+        msg = f"{f.name}: {added} new, {merged} already in archive"
+        if rep.get("skipped_types"):
+            msg += " · skipped unsupported types: " + ", ".join(f"{k} ({v})" for k, v in rep["skipped_types"].items())
+        st.caption("✅ " + msg)
+        for q in qs:
+            if q.get("_sheet"):
+                wording_sheets.setdefault(f"{f.name} › {q['_sheet']}", []).append(q)
+
+    # link the results export to archive questions
+    label = qb.exam_label(sb_exam_name, sb_semester, sb_exam_type)
+    wording, planned, matches, olat_items, olat_data = None, None, [], [], None
+    if results_file is not None:
+        plans = qb.planned_exams(qb.get_bank())
+        options = (["Match by question title"] + [f"Generator exam: {p}" for p in plans]
+                   + [f"Question file: {k}" for k in wording_sheets])
+        link = st.selectbox(
+            "Where do this exam's questions come from?", options, key="link_source",
+            help="Links each OLAT result to its question in the archive (for wording, answer keys and "
+                 "usage history). Pick the exam if you built it with the Exam Generator, or the sheet of an "
+                 "uploaded question file. Otherwise questions are matched by their OLAT title.")
+        if link.startswith("Generator exam: "):
+            planned = link[len("Generator exam: "):]
+        elif link.startswith("Question file: "):
+            wording = wording_sheets[link[len("Question file: "):]]
+        olat_items, olat_data = qb.students_data(results_file.getvalue())
+        matches = qb.match_items(qb.get_bank(), olat_items, wording, planned)
+        n_linked = sum(1 for m in matches if m["q"] and (qb.clean(m["q"].get("stem")) or m["q"].get("parts")))
+        st.caption(f"{n_linked} of {len(olat_items)} question(s) linked to question texts.")
+
+        # record in the archive automatically (redone when the file, name or link changes)
+        sem_ok = validate_semester(sb_semester) if sb_semester.strip() else False
+        if sb_exam_name.strip() and sem_ok:
+            sig = (results_file.name, results_file.size, label, link)
+            prev = st.session_state.get("recorded")
+            if not prev or prev["sig"] != sig:
+                if prev and prev["sig"][:2] == sig[:2]:
+                    qb.unrecord(qb.get_bank(), prev["label"], prev["created"])
+                rep = qb.record_results(qb.get_bank(), results_file.getvalue(), label, qb.editor_name(),
+                                        wording=wording, planned=planned)
+                st.session_state["recorded"] = {"sig": sig, "label": label, "created": rep["created_qids"],
+                                                "rep": rep}
+            rep = st.session_state["recorded"]["rep"]
+            st.caption(f"📚 Added to archive as used in “{label}” ({rep['items']} questions"
+                       + (f", {rep['created']} title only" if rep["created"] else "") + ").")
+        else:
+            st.caption("📚 Enter exam name and semester (section 2) to add this exam to the archive.")
 
     files_loaded = bool(results_file and emails_file)
     if not files_loaded:
-        st.info("Upload both files to continue.")
+        st.info("Upload results and e-mail list to grade.")
     else:
         @st.cache_data
         def load_emails(file_bytes):
             return pd.read_excel(io.BytesIO(file_bytes))
 
-        @st.cache_data
-        def parse_question_types(file_bytes):
-            try:
-                df2 = pd.read_excel(io.BytesIO(file_bytes), sheet_name=1)
-                df2.columns = [str(c).strip() for c in df2.columns]
-                titel_col = next((c for c in df2.columns if "Titel" in c and "Num" not in c), None)
-                typ_col   = next((c for c in df2.columns if c.strip().lower() == "typ"), None)
-                if titel_col and typ_col:
-                    return dict(zip(df2[titel_col].astype(str), df2[typ_col].astype(str)))
-            except Exception:
-                pass
-            return {}
-
         emails = load_emails(emails_file.getvalue())
         results_raw, EXAM = parse_olat(results_file.getvalue())
-        question_types = parse_question_types(results_file.getvalue())
 
         sections = list(EXAM)
         ADMIN = ["Vorname", "Nachname", "Matrikelnummer"]
@@ -167,25 +193,34 @@ def render():
             results = results_raw[cols].copy()
             st.success(f"{len(results)} students, {len(sections)} sections")
 
-            # ── 4. Max points per section ─────────────────────────────────────
-            st.subheader("4. Max points per section")
+            # ── 4. Max points (detected) ──────────────────────────────────────
+            st.subheader("4. Max points")
+            per_item = qb.detect_max_points(olat_items, olat_data, matches)
+            detected = {s: 0.0 for s in sections}
+            counts = {s: 0 for s in sections}
+            for it, (p, _src) in zip(olat_items, per_item):
+                sec = it["section"] if it["section"] in detected else next(
+                    (s for s in sections if it["title"] in EXAM[s]), None)
+                if sec:
+                    detected[sec] += p
+                    counts[sec] += 1
+            from_q = sum(1 for _, src in per_item if src == "question")
+            for s in sections:
+                st.caption(f"{s}: {counts[s]} question(s) · {detected[s]:g} pts")
+            st.caption("Detected from " + ("question points in the archive" if from_q == len(per_item)
+                                           else "the highest score achieved per question"
+                                           + (f" ({from_q} from archive)" if from_q else "")) + ".")
+            override = st.checkbox("Override max points?", key="mp_override")
             maxpoints = {}
             for s in sections:
-                mp = st.number_input(f"{s}", min_value=0.0, step=0.5, key=f"mp_{s}")
-                maxpoints[s] = mp
-
+                maxpoints[s] = (st.number_input(f"{s} (pts)", min_value=0.0, value=float(detected[s]), step=0.5,
+                                                key=f"mp_{s}") if override else detected[s])
             full_points = sum(maxpoints.values())
-            st.write(f"**Sum:** {full_points} pts")
-
-            override = st.checkbox("Override grading max?")
-            if override:
-                grading_max = st.number_input(
-                    "Grading max (pts)", min_value=1.0,
-                    value=float(full_points) if full_points > 0 else 1.0, step=0.5
-                )
-            else:
-                grading_max = full_points
-            st.write(f"**Grading max:** {grading_max} pts")
+            grading_max = (st.number_input("Grading max (pts)", min_value=1.0,
+                                           value=float(full_points) if full_points > 0 else 1.0, step=0.5,
+                                           key="grading_max", help="Points that count as 100 %.")
+                           if override else full_points)
+            st.write(f"**Total:** {full_points:g} pts · **Grading max:** {grading_max:g} pts")
 
             if full_points > 0:
                 exclude_names = {"testuser", "res-user"}
@@ -219,6 +254,7 @@ def render():
                     return pd.cut(pct, bins=bins, labels=grades, right=False).astype(float)
 
                 results['grade'] = to_grade(results['student_total'])
+                results['grade_before'] = results['grade']
 
                 # ── 6. Kulanzpunkt ────────────────────────────────────────────
                 st.subheader("6. Kulanzpunkt")
@@ -228,54 +264,17 @@ def render():
                 st.write(f"{n_eligible} student(s) eligible")
 
                 award_kp = st.checkbox(f"Award Kulanzpunkt ({n_eligible})?")
+                results['student_total_kp'] = results['student_total']
                 if award_kp:
                     results.loc[results['disc_pt'] == 1, 'grade'] = 4.0
                     results['student_total_kp'] = results['student_total'] + results['disc_pt']
-                    results['percent_kp'] = (100 / grading_max * results['student_total_kp']).round().astype(int)
                     st.success(f"Awarded to {n_eligible} student(s).")
+                results['percent_kp'] = (100 / grading_max * results['student_total_kp']).round().astype(int)
 
             else:
-                st.warning("Enter max points per section.")
+                st.warning("No points detected. Tick 'Override max points' and enter them.")
                 full_points = 0
                 files_loaded = False
-
-    # ── 7. Record results in archive (needs only the results file) ────────────
-    label = qb.exam_label(sb_exam_name, sb_semester, sb_exam_type)
-    if results_file is not None:
-        st.subheader("7. Record in archive")
-        wording_file = st.file_uploader("Question wording for this exam (optional)", type=["xlsx"],
-                                        key="wording_file",
-                                        help="OLAT import-format file with the question texts. "
-                                             "Matched to the results by title and order.")
-        wording = None
-        if wording_file is not None:
-            import openpyxl
-            sheets = openpyxl.load_workbook(io.BytesIO(wording_file.getvalue()), read_only=True).sheetnames
-            sheet = st.selectbox("Sheet with this exam", sheets, key="wording_sheet") if len(sheets) > 1 else sheets[0]
-            wb_rows = [tuple(r) for r in openpyxl.load_workbook(io.BytesIO(wording_file.getvalue()),
-                                                                data_only=True, read_only=True)[sheet].iter_rows(values_only=True)]
-            wording, _ = qb.parse_import_rows(wb_rows)
-            st.caption(f"{len(wording)} question(s) in sheet")
-        plans = qb.planned_exams(qb.get_bank())
-        planned = st.selectbox("Planned exam in archive (optional)", ["—"] + plans, key="planned_link",
-                               help="If this exam was built with the generator, pick it to link questions exactly.")
-        planned = None if planned == "—" else planned
-        sem_ok = validate_semester(sb_semester) if sb_semester.strip() else False
-        can_save = bool(sb_exam_name.strip()) and sem_ok
-        if not can_save:
-            st.caption("Fill in exam name and a valid semester (section 2) to enable.")
-        if st.button("💾 Record results in archive", disabled=not can_save):
-            try:
-                rep = qb.record_results(qb.get_bank(), results_file.getvalue(), label, qb.editor_name(),
-                                        wording=wording, planned=planned)
-                qb.keep_original("results_originals", results_file.name, results_file.getvalue())
-                if wording_file is not None:
-                    qb.keep_original("questions_originals", wording_file.name, wording_file.getvalue())
-                st.success(f"Recorded {rep['items']} question(s) as used in “{label}”: "
-                           f"{rep['matched_wording']} via wording, {rep['matched_planned']} via planned exam, "
-                           f"{rep['matched_title']} via title, {rep['created']} new (title only).")
-            except Exception as e:
-                st.error(f"Recording failed: {e}")
 
     _l = locals()
     return SimpleNamespace(**{k: _l.get(k) for k in EXPORT})

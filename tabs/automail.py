@@ -62,20 +62,27 @@ def render(ctx):
         with st.expander("⚙️ Template settings", expanded=True):
             col_a, col_b = st.columns(2)
             with col_a:
-                tb_exam_name  = st.text_input("Exam name", value="Digital Technology Use & Well-being")
-                tb_semester   = st.text_input("Semester", value="FS26")
-                tb_team_name  = st.text_input("Sign-off team name", value="The Digital Technology Use & Well-being Team")
+                ex_name = (ctx.sb_exam_name or "").strip()
+                tb_exam_name  = st.text_input("Exam name", value=ex_name)
+                tb_semester   = st.text_input("Semester", value=(ctx.sb_semester or "").strip().upper())
+                tb_team_name  = st.text_input("Sign-off team name", value=f"The {ex_name} Team" if ex_name else "")
             with col_b:
-                total_points = int(full_points)
-                st.metric("Total points (from sidebar)", total_points)
+                total_points = full_points
+                st.metric("Total points (from sidebar)", f"{total_points:g}")
+                parts_txt = []
+                for sec in sections:
+                    n = len(EXAM[sec])
+                    mp = maxpoints.get(sec, 0)
+                    each = mp / n if n else 0
+                    parts_txt.append(f"{sec} were worth {each:g} point{'s' if each != 1 else ''} each"
+                                     if n and float(each * 2).is_integer() else f"{sec} were worth {mp:g} points in total")
+                auto_sentence = "; ".join(parts_txt) + "."
+                if ctx.award_kp:
+                    auto_sentence += (" Students who fell just one point short of passing were granted a "
+                                      "discretionary point (Kulanzpunkt).")
                 points_sentence = st.text_area(
-                    "Points-per-question sentence",
-                    value=(
-                        "KPrim questions were worth 2 points each, short answer questions 1 point, "
-                        "and essay questions 4 points. Half points were awarded for the short answer "
-                        "and essay questions. Students who fell just one point short of passing were "
-                        "granted a discretionary point (Kulanzpunkt)."
-                    ),
+                    "Points-per-question sentence (generated from the exam)",
+                    value=auto_sentence[0].upper() + auto_sentence[1:],
                     height=120,
                 )
                 custom_para = st.text_area("Custom paragraph (optional)", value="", height=80,

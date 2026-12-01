@@ -8,7 +8,7 @@ import streamlit as st
 
 import qbank as qb
 from core import validate_semester
-from tabs.archive import question_form, overview_table
+from tabs.archive import question_form, overview_table, display
 
 try:
     from streamlit_sortables import sort_items
@@ -114,7 +114,7 @@ def render(ctx):
 
     tab_q, tab_s = st.tabs(["Whole questions", "Single statements"])
     with tab_q:
-        sel = st.dataframe(view[["title", "type", "topic", "statements", "used_in", "planned_in"]] if not view.empty else view,
+        sel = st.dataframe(display(view, ["title", "type", "topic", "statements", "used_in", "planned_in"]),
                            hide_index=True, use_container_width=True, height=260, on_select="rerun",
                            selection_mode="multi-row", key=f"gen_table_{ver}")
         rows = sel.selection.rows if sel and sel.selection else []

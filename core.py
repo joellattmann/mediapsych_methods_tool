@@ -78,3 +78,59 @@ def parse_olat(file_bytes):
         df = df.iloc[:-1]
 
     return df, EXAM
+
+
+# ═══════════════════════════════════════════════════════════════════════════════
+# HTML TABLES (bold headers, combined name column, grade shading)
+# ═══════════════════════════════════════════════════════════════════════════════
+import html as _html
+
+# one shade per grade: reds below 4, greens from 4 upwards
+GRADE_COLORS = {1.0: "#fecaca", 1.5: "#fecaca", 2.0: "#fcd5d5", 2.5: "#fcd5d5", 3.0: "#fde2e2", 3.5: "#feeeee",
+                4.0: "#ecfdf5", 4.5: "#d1fae5", 5.0: "#a7f3d0", 5.5: "#6ee7b7", 6.0: "#34d399"}
+
+
+def with_name(df, first="Vorname", last="Nachname", col="Name"):
+    """Replace first/last name columns by one HTML 'Name' column with the last name in bold."""
+    df = df.copy()
+    df.insert(list(df.columns).index(first), col,
+              [f"{_html.escape(str(f))} <b>{_html.escape(str(l))}</b>" for f, l in zip(df[first], df[last])])
+    return df.drop(columns=[first, last])
+
+
+def _fmt_cell(v):
+    if v is None or (isinstance(v, float) and np.isnan(v)):
+        return ""
+    if isinstance(v, (float, np.floating)):
+        return str(int(v)) if float(v).is_integer() else f"{v:.2f}".rstrip("0").rstrip(".")
+    return str(v)
+
+
+def html_table(df, html_cols=("Name",), grade_cols=(), cell_style=None, max_height=520):
+    """Render a read-only table: bold sticky headers, optional grade shading.
+    cell_style(col, value) -> css string, for custom colouring."""
+    head = "".join(f"<th>{_html.escape(str(c))}</th>" for c in df.columns)
+    body = []
+    for _, r in df.iterrows():
+        tds = []
+        for c in df.columns:
+            v = r[c]
+            txt = str(v) if c in html_cols else _html.escape(_fmt_cell(v))
+            style = ""
+            if c in grade_cols and v in GRADE_COLORS:
+                style = f"background:{GRADE_COLORS[v]};font-weight:600;"
+            elif cell_style:
+                style = cell_style(c, v) or ""
+            num = isinstance(v, (int, float, np.integer, np.floating)) and not isinstance(v, bool)
+            tds.append(f'<td style="{style}{"text-align:right;" if num else ""}">{txt}</td>')
+        body.append("<tr>" + "".join(tds) + "</tr>")
+    st.markdown(
+        f"""<div style="max-height:{max_height}px;overflow:auto;border:1.5px solid #e2e8f0;border-radius:10px;">
+<table style="width:100%;border-collapse:collapse;font-size:0.85rem;">
+<thead><tr style="position:sticky;top:0;background:#f8fafc;">{head}</tr></thead>
+<tbody>{''.join(body)}</tbody></table></div>
+<style>
+div[data-testid="stMarkdownContainer"] table th {{ font-weight:700; color:#0f172a; text-align:left;
+  padding:0.45rem 0.7rem; border-bottom:1.5px solid #e2e8f0; white-space:nowrap; }}
+div[data-testid="stMarkdownContainer"] table td {{ padding:0.38rem 0.7rem; border-bottom:1px solid #f1f5f9; }}
+</style>""", unsafe_allow_html=True)

@@ -20,6 +20,6 @@ def render(ctx):
     if not files_loaded:
         st.info(_msg)
     else:
-        student_table = results[['Matrikelnummer', 'Vorname', 'Nachname', 'student_total', 'percent_round', 'grade']].copy()
-        student_table = student_table.rename(columns={'grade': 'Note', 'percent_round': 'Prozent', 'student_total': 'Punkte'})
-        st.dataframe(student_table.sort_values('Punkte', ascending=False), use_container_width=True, hide_index=True)
+        t = results.rename(columns={"student_total": "Punkte", "percent_round": "Prozent", "grade": "Note"})
+        t = t[["Matrikelnummer", "Vorname", "Nachname", "Punkte", "Prozent", "Note"]].sort_values("Punkte", ascending=False)
+        html_table(with_name(t), grade_cols=("Note",), max_height=800)

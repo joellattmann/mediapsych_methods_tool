@@ -22,6 +22,7 @@ import uuid
 import copy
 from datetime import datetime
 
+import numpy as np
 import pandas as pd
 import streamlit as st
 
@@ -106,60 +107,20 @@ def mark_dirty():
     bump_rev()
 
 
-ORIG_DIRS = ("results_originals", "questions_originals")
-
-
-def keep_original(folder, name, data):
-    """Store an uploaded file so it is saved inside exam_archive.zip/<folder>/."""
-    assert folder in ORIG_DIRS
-    orig = st.session_state.setdefault("originals", {})
-    path = f"{folder}/{name}"
-    if orig.get(path) == data:
-        return
-    if path in orig:  # same name, different content: keep both
-        stem, dot, ext = name.rpartition(".")
-        path = f"{folder}/{stem}_{now().replace(':', '-')}{dot}{ext}"
-    orig[path] = data
-    mark_dirty()
-
-
-def archive_zip_bytes():
-    """exam_archive.zip = archive.xlsx + results_originals/ + questions_originals/.
-    Rebuilt only when the bank changed (bank_rev)."""
-    import zipfile
+def cached_xlsx():
+    """archive.xlsx bytes, rebuilt only when the bank changed (bank_rev)."""
     rev = st.session_state.get("bank_rev", 0)
-    c = st.session_state.get("_zip_cache")
+    c = st.session_state.get("_xlsx_cache")
     if not c or c[0] != rev:
-        buf = io.BytesIO()
-        with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
-            z.writestr("archive.xlsx", bank_to_xlsx(get_bank()))
-            for d in ORIG_DIRS:
-                z.writestr(f"{d}/", "")
-            for path, data in st.session_state.get("originals", {}).items():
-                z.writestr(path, data)
-        c = (rev, buf.getvalue())
-        st.session_state["_zip_cache"] = c
+        c = (rev, bank_to_xlsx(get_bank()))
+        st.session_state["_xlsx_cache"] = c
     return c[1]
 
 
 def load_archive_file(name, data):
-    """Load exam_archive.zip (or a bare archive.xlsx). Returns kind."""
-    import zipfile
-    originals = {}
-    if name.lower().endswith(".zip"):
-        with zipfile.ZipFile(io.BytesIO(data)) as z:
-            xlsx = next((n for n in z.namelist() if n.endswith("archive.xlsx")), None)
-            if not xlsx:
-                raise ValueError("No archive.xlsx inside the zip.")
-            prefix = xlsx[: -len("archive.xlsx")]
-            data = z.read(xlsx)
-            for n in z.namelist():
-                rel = n[len(prefix):] if n.startswith(prefix) else n
-                if rel.split("/")[0] in ORIG_DIRS and not n.endswith("/"):
-                    originals[rel] = z.read(n)
+    """Load archive.xlsx (new or old format) into the session. Returns kind."""
     bank, kind = bank_from_xlsx(data)
     st.session_state["bank"] = bank
-    st.session_state["originals"] = originals
     bump_rev()
     return kind
 
@@ -672,7 +633,7 @@ def parse_olat_items(file_bytes):
         end = starts[n + 1] if n + 1 < len(starts) else len(r0)
         sub = {j: clean(r1[j]) for j in range(i, end)}
         pts = next((j for j, s in sub.items() if s == "Pkt"), None)
-        parts = [j for j, s in sub.items() if re.fullmatch(r"\d+_(KP|SC|MC)\d+", s)]
+        parts = [j for j, s in sub.items() if re.fullmatch(r"\d+_[A-Z]+\d+", s)]
         items.append({"title": name, "section": section, "cols": {"points": pts, "parts": parts}})
     # attach type / id from info sheet, by order of title occurrence
     seen = {}
@@ -708,50 +669,81 @@ def planned_exams(bank):
     return sorted(U.loc[U["status"] == "planned", "exam"].dropna().unique())
 
 
-def record_results(bank, file_bytes, label, user, wording=None, planned=None, exclude=("testuser", "res-user")):
-    """Link an OLAT results export to archive questions and record 'used' usage.
-    wording: list of question dicts from a wording upload (optional)
-    planned: label of a planned exam in the archive whose questions this export belongs to (optional)
-    Returns a report dict."""
+def students_data(file_bytes, exclude=("testuser", "res-user")):
+    """Items + one row per real student (test users and empty rows removed)."""
     items, data = parse_olat_items(file_bytes)
     first = {c: i for i, c in enumerate(pd.read_excel(io.BytesIO(file_bytes), header=None, nrows=2).iloc[1])}
     if "Vorname" in first:
         data = data[~data.iloc[:, first["Vorname"]].astype(str).isin(exclude)]
     if "Matrikelnummer" in first:
         data = data[data.iloc[:, first["Matrikelnummer"]].notna()]
-    rep = {"matched_wording": 0, "matched_planned": 0, "matched_title": 0, "created": 0, "items": len(items)}
+    return items, data.reset_index(drop=True)
 
-    # 1. candidate question ids per item
-    qids = [None] * len(items)
+
+def match_items(bank, items, wording=None, planned=None):
+    """For each OLAT item find its question, without changing the bank.
+    Returns list of {"qid", "q" (question dict or None), "via"} aligned with items.
+    Priority: wording file (title + order) > planned generator exam > unique title in archive."""
+    out = [{"qid": None, "q": None, "via": ""} for _ in items]
     if wording:
-        ids = [add_question(bank, q, user, "wording upload")[0] for q in wording]
-        m = _occurrence_match(items, [(q["title"], qid) for q, qid in zip(wording, ids)])
-        for i, v in enumerate(m):
-            if v and not qids[i]:
-                qids[i] = v
-                rep["matched_wording"] += 1
+        for o, wq in zip(out, _occurrence_match(items, [(q["title"], q) for q in wording])):
+            if wq:
+                o.update(q=wq, via="wording", qid=find_duplicate(bank, wq))
     if planned:
         U = bank["Usage"]
         pl = U[(U["exam"] == planned) & (U["status"] == "planned") & U["pid"].isna()].sort_values("order")
         cands = [(r["olat_title"] or _title(bank, r["qid"]), r["qid"]) for _, r in pl.iterrows()]
-        for i, v in enumerate(_occurrence_match(items, cands)):
-            if v and not qids[i]:
-                qids[i] = v
-                rep["matched_planned"] += 1
+        for o, qid in zip(out, _occurrence_match(items, cands)):
+            if qid and not o["q"]:
+                o.update(qid=qid, q=question_dict(bank, qid), via="planned exam")
     Q = bank["Questions"]
-    for i, it in enumerate(items):
-        if qids[i]:
+    tnorm = Q["title"].map(norm) if not Q.empty else pd.Series(dtype=str)
+    for o, it in zip(out, items):
+        if o["q"]:
             continue
-        hits = Q[Q["title"].map(norm) == norm(it["title"])]
+        hits = Q[tnorm == norm(it["title"])]
         if len(hits) == 1:
-            qids[i] = hits["qid"].iloc[0]
-            rep["matched_title"] += 1
-        else:
-            qids[i], _ = add_question(bank, {"type": it["type"], "title": it["title"], "stem": "",
-                                             "topic": it["section"], "parts": []}, user, "OLAT results")
-            rep["created"] += 1
+            o.update(qid=hits["qid"].iloc[0], q=question_dict(bank, hits["qid"].iloc[0]), via="title")
+    return out
 
-    # 2. usage rows (replace planned rows of this exam)
+
+def detect_max_points(items, data, matches):
+    """Max points per item: from the matched question, else the highest score achieved (rounded up to .5)."""
+    out = []
+    for it, m in zip(items, matches):
+        p = to_num((m["q"] or {}).get("points"))
+        src = "question"
+        if not p:
+            col = it["cols"]["points"]
+            obs = pd.to_numeric(data.iloc[:, col], errors="coerce").max() if col is not None else None
+            p = (float(np.ceil(obs * 2) / 2) if obs is not None and not pd.isna(obs) else 0.0)
+            src = "max achieved"
+        out.append((p, src))
+    return out
+
+
+def record_results(bank, file_bytes, label, user, wording=None, planned=None):
+    """Link an OLAT results export to archive questions and record 'used' usage.
+    Unmatched items become title-only questions. Returns a report dict incl. 'created_qids'."""
+    items, data = students_data(file_bytes)
+    matches = match_items(bank, items, wording, planned)
+    rep = {"matched_wording": 0, "matched_planned": 0, "matched_title": 0, "created": 0, "items": len(items),
+           "created_qids": []}
+    qids = []
+    for it, m in zip(items, matches):
+        if m["via"] == "wording":
+            qid, _ = add_question(bank, m["q"], user, "wording upload")
+            rep["matched_wording"] += 1
+        elif m["qid"]:
+            qid = m["qid"]
+            rep["matched_planned" if m["via"] == "planned exam" else "matched_title"] += 1
+        else:
+            qid, _ = add_question(bank, {"type": it["type"], "title": it["title"], "stem": "",
+                                         "topic": it["section"], "parts": []}, user, "OLAT results")
+            rep["created"] += 1
+            rep["created_qids"].append(qid)
+        qids.append(qid)
+
     U = bank["Usage"]
     if planned:
         U = U[~((U["exam"] == planned) & (U["status"] == "planned"))]
@@ -777,6 +769,69 @@ def record_results(bank, file_bytes, label, user, wording=None, planned=None, ex
     bank["Usage"] = _append(U.reset_index(drop=True), rows, U_COLS)
     mark_dirty()
     return rep
+
+
+def unrecord(bank, label, created_qids=()):
+    """Undo an automatic recording: drop its usage rows and the title-only questions it created."""
+    U = bank["Usage"]
+    bank["Usage"] = U[~((U["exam"] == label) & (U["status"] == "used"))].reset_index(drop=True)
+    U = bank["Usage"]
+    still_used = set(U["qid"])
+    drop = [q for q in created_qids if q not in still_used]
+    if drop:
+        bank["Questions"] = bank["Questions"][~bank["Questions"]["qid"].isin(drop)].reset_index(drop=True)
+        bank["Parts"] = bank["Parts"][~bank["Parts"]["qid"].isin(drop)].reset_index(drop=True)
+    mark_dirty()
+
+
+def item_analysis(items, data, matches):
+    """Per question and per statement: difficulty (share of points / % correct) and
+    discrimination (corrected item-total correlation: item vs. total score without that question)."""
+    pts = {}
+    for i, it in enumerate(items):
+        c = it["cols"]["points"]
+        pts[i] = pd.to_numeric(data.iloc[:, c], errors="coerce").fillna(0) if c is not None else pd.Series(0.0, index=data.index)
+    total = sum(pts.values()) if pts else pd.Series(dtype=float)
+    maxes = detect_max_points(items, data, matches)
+
+    def corr(a, b):
+        a, b = pd.Series(a, dtype=float), pd.Series(b, dtype=float)
+        if a.std() == 0 or b.std() == 0 or len(a) < 3:
+            return None
+        return round(float(a.corr(b)), 2)
+
+    rows = []
+    for i, (it, m) in enumerate(zip(items, matches)):
+        rest = total - pts[i]
+        mx = maxes[i][0] or None
+        rows.append({"level": "question", "no": i + 1, "section": it["section"], "item": it["title"],
+                     "type": TYPE_LABEL.get(it.get("type"), it.get("type") or ""), "key": "",
+                     "n": len(data), "mean": round(float(pts[i].mean()), 2), "max": mx,
+                     "p": round(float(pts[i].mean() / mx), 2) if mx else None,
+                     "r_it": corr(pts[i], rest),
+                     "linked": m["via"] if m["q"] and (clean(m["q"].get("stem")) or m["q"].get("parts")) else "—"})
+        parts = [p for p in ((m["q"] or {}).get("parts") or []) if p.get("key") != "TEXT"]
+        for j, c in enumerate(it["cols"]["parts"]):
+            resp = data.iloc[:, c].map(clean)
+            p = parts[j] if j < len(parts) else None
+            key = clean(p["key"]) if p else ""
+            label = (p["text"] if p else "") or f"Statement {j + 1}"
+            row = {"level": "statement", "no": i + 1, "section": it["section"], "item": label,
+                   "type": "", "key": key, "n": int((resp != "").sum()), "mean": None, "max": None,
+                   "p": None, "r_it": None, "linked": ""}
+            if key not in ("+", "-") and set(resp.unique()) <= {"+", "-", ""} and (resp != "").any():
+                # infer the key: KPrim points grow with correct statements, so the answer whose
+                # respondents scored higher on this question is the correct one
+                mp, mm = pts[i][resp == "+"].mean(), pts[i][resp == "-"].mean()
+                if not (pd.isna(mp) or pd.isna(mm)) and mp != mm:
+                    key = "+" if mp > mm else "-"
+                    row["key"] = key + " (inferred)"
+            if key in ("+", "-"):
+                correct = (resp == key).astype(float)
+                row["p"] = round(float(correct.mean()), 2)
+                row["r_it"] = corr(correct, rest)
+            rows.append(row)
+    return pd.DataFrame(rows)
 
 
 def _title(bank, qid):

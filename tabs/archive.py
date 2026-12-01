@@ -49,6 +49,21 @@ def question_form(q, key, new=False):
     return fields, parts
 
 
+LABELS = {"title": "Title", "type": "Type", "topic": "Topic", "points": "Points", "statements": "Statements",
+          "used_in": "Used in", "planned_in": "Planned in", "edited_by": "Edited by", "edited_at": "Edited at",
+          "created_by": "Created by", "source": "Source"}
+
+
+def display(df, cols):
+    """Copy of df[cols] with readable type names and column labels (for st.dataframe)."""
+    out = df[cols].copy()
+    if "type" in out:
+        out["type"] = out["type"].map(lambda t: qb.TYPE_LABEL.get(t, t))
+    if "edited_at" in out:
+        out["edited_at"] = out["edited_at"].astype(str).str.replace("T", " ")
+    return out.rename(columns=LABELS)
+
+
 def overview_table(bank):
     Q, P = bank["Questions"], bank["Parts"]
     qb.refresh_summaries(bank)
@@ -114,10 +129,10 @@ def render(ctx):
     st.caption(f"{len(view)} of {len(df)} question(s)")
     cols = ["title", "type", "topic", "points", "statements", "used_in", "planned_in", "edited_by", "edited_at",
             "created_by", "source"]
-    sel = st.dataframe(view[cols], hide_index=True, use_container_width=True, height=320,
+    sel = st.dataframe(display(view, cols), hide_index=True, use_container_width=True, height=320,
                        on_select="rerun", selection_mode="single-row", key="arc_table",
-                       column_config={"type": st.column_config.TextColumn(width="small"),
-                                      "statements": st.column_config.NumberColumn("#", width="small")})
+                       column_config={"Title": st.column_config.TextColumn(width="medium"),
+                                      "Statements": st.column_config.NumberColumn(width="small")})
     rows = sel.selection.rows if sel and sel.selection else []
     if rows:
         st.session_state["arc_selected"] = view.loc[rows[0], "qid"]
@@ -153,11 +168,15 @@ def edit_section(bank, qid, user):
         with st.expander("Usage history", expanded=False):
             qh = hist[hist["pid"].isna()][["exam", "status", "n", "mean", "max", "difficulty", "discrimination",
                                             "recorded_by", "recorded_at"]]
-            st.dataframe(qh, hide_index=True, use_container_width=True)
+            st.dataframe(qh.rename(columns={"exam": "Exam", "status": "Status", "mean": "Ø points", "max": "Max",
+                                            "difficulty": "Difficulty", "discrimination": "Discrimination",
+                                            "recorded_by": "Recorded by", "recorded_at": "Recorded at"}),
+                         hide_index=True, use_container_width=True)
             ph = U[U["origin_pid"].isin([p["origin_pid"] for p in q["parts"]]) & (U["status"] == "used")]
             if not ph.empty:
                 txt = {p["origin_pid"]: p["text"][:70] for p in q["parts"]}
-                ph = ph.assign(statement=ph["origin_pid"].map(txt))[["statement", "exam", "n", "pct_correct"]]
+                ph = ph.assign(statement=ph["origin_pid"].map(txt))[["statement", "exam", "n", "pct_correct"]] \
+                       .rename(columns={"statement": "Statement", "exam": "Exam", "pct_correct": "% correct"})
                 st.caption("Per statement (follows the statement across exams it was mixed into)")
                 st.dataframe(ph, hide_index=True, use_container_width=True)
 
@@ -168,8 +187,9 @@ def bin_section(bank, user):
         if B.empty:
             st.caption("Bin is empty.")
             return
-        st.dataframe(B[["title", "type", "topic", "deleted_by", "deleted_at"]], hide_index=True,
-                     use_container_width=True)
+        st.dataframe(display(B, ["title", "type", "topic", "deleted_by", "deleted_at"])
+                     .rename(columns={"deleted_by": "Deleted by", "deleted_at": "Deleted at"}),
+                     hide_index=True, use_container_width=True)
         pick = st.selectbox("Restore", B["qid"], format_func=lambda q: B.loc[B["qid"] == q, "title"].iloc[0],
                             key="bin_pick")
         if st.button("♻️ Restore question", key="bin_restore"):
