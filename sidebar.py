@@ -149,7 +149,7 @@ def render():
             wording = wording_sheets[link[len("Question file: "):]]
         olat_items, olat_data = qb.students_data(results_file.getvalue())
         matches = qb.match_items(qb.get_bank(), olat_items, wording, planned)
-        n_linked = sum(1 for m in matches if m["q"] and (qb.clean(m["q"].get("stem")) or m["q"].get("parts")))
+        n_linked = sum(1 for m in matches if m["q"] and qb.clean(m["q"].get("stem")))
         st.caption(f"{n_linked} of {len(olat_items)} question(s) linked to question texts.")
 
         # record in the archive automatically (redone when the file, name or link changes)

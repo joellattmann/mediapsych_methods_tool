@@ -241,7 +241,7 @@ def signature(qtype, stem, parts):
 def find_duplicate(bank, qd):
     """qid of an existing question with the same type, stem and part texts, else None."""
     sig = signature(qd.get("type"), qd.get("stem"), qd.get("parts", []))
-    if not sig[1] and not sig[2]:
+    if not sig[1]:  # no question text (e.g. title-only from OLAT results): never a duplicate
         return None
     Q = bank["Questions"]
     cand = Q[(Q["type"] == qd.get("type")) & (Q["stem"].map(norm) == sig[1])]
@@ -549,7 +549,7 @@ def import_questions(bank, questions, user, source):
     added = merged = 0
     for qd in questions:
         sig = signature(qd.get("type"), qd.get("stem"), qd.get("parts", []))
-        qid = sigs.get(sig) if (sig[1] or sig[2]) else None
+        qid = sigs.get(sig) if sig[1] else None
         if qid:
             merged += 1
             if qid in new_by_qid:  # duplicate within this upload: fill gaps in the pending rows
@@ -722,6 +722,31 @@ def detect_max_points(items, data, matches):
     return out
 
 
+def infer_keys(it, data):
+    """KPrim answer keys inferred from the scores: per statement, the answer whose respondents
+    scored higher on the question is the correct one. Returns list of '+', '-' or ''."""
+    c = it["cols"]["points"]
+    if c is None:
+        return [""] * len(it["cols"]["parts"])
+    pts = pd.to_numeric(data.iloc[:, c], errors="coerce").fillna(0)
+    out = []
+    for pc in it["cols"]["parts"]:
+        resp = data.iloc[:, pc].map(clean)
+        if not set(resp.unique()) <= {"+", "-", ""}:
+            out.append("")
+            continue
+        mp, mm = pts[resp == "+"].mean(), pts[resp == "-"].mean()
+        out.append("" if pd.isna(mp) or pd.isna(mm) or mp == mm else ("+" if mp > mm else "-"))
+    return out
+
+
+def _placeholder_parts(it, data):
+    if it.get("type") not in ("KPRIM", "SC", "MC"):  # essays / gaps: no statement rows
+        return []
+    keys = infer_keys(it, data) if it.get("type") == "KPRIM" else [""] * len(it["cols"]["parts"])
+    return [{"text": f"Statement {j}", "key": k, "extra": ""} for j, k in enumerate(keys, start=1)]
+
+
 def record_results(bank, file_bytes, label, user, wording=None, planned=None):
     """Link an OLAT results export to archive questions and record 'used' usage.
     Unmatched items become title-only questions. Returns a report dict incl. 'created_qids'."""
@@ -739,9 +764,14 @@ def record_results(bank, file_bytes, label, user, wording=None, planned=None):
             rep["matched_planned" if m["via"] == "planned exam" else "matched_title"] += 1
         else:
             qid, _ = add_question(bank, {"type": it["type"], "title": it["title"], "stem": "",
-                                         "topic": it["section"], "parts": []}, user, "OLAT results")
+                                         "topic": it["section"], "parts": _placeholder_parts(it, data),
+                                         "notes": "wording missing (from OLAT results; keys inferred)"
+                                         if it["type"] == "KPRIM" else "wording missing (from OLAT results)"},
+                                  user, "OLAT results")
             rep["created"] += 1
             rep["created_qids"].append(qid)
+        if it.get("type") in ("KPRIM", "SC", "MC") and it["cols"]["parts"] and parts_of(bank, qid).empty:
+            update_question(bank, qid, {}, _placeholder_parts(it, data), user)  # no statements yet
         qids.append(qid)
 
     U = bank["Usage"]
@@ -809,8 +839,10 @@ def item_analysis(items, data, matches):
                      "n": len(data), "mean": round(float(pts[i].mean()), 2), "max": mx,
                      "p": round(float(pts[i].mean() / mx), 2) if mx else None,
                      "r_it": corr(pts[i], rest),
-                     "linked": m["via"] if m["q"] and (clean(m["q"].get("stem")) or m["q"].get("parts")) else "—"})
-        parts = [p for p in ((m["q"] or {}).get("parts") or []) if p.get("key") != "TEXT"]
+                     "linked": m["via"] if m["q"] and clean(m["q"].get("stem")) else "—"})
+        # statements of questions without wording are placeholders: re-infer their keys
+        parts = [p for p in ((m["q"] or {}).get("parts") or []) if p.get("key") != "TEXT"] \
+            if m["q"] and clean(m["q"].get("stem")) else []
         for j, c in enumerate(it["cols"]["parts"]):
             resp = data.iloc[:, c].map(clean)
             p = parts[j] if j < len(parts) else None
