@@ -30,7 +30,16 @@ The app opens automatically at `http://localhost:8501`.
 
 ```
 mediapsych_methods_tool/
-├── tool.py
+├── tool.py           # entry point: page setup, tabs
+├── styles.py         # global CSS + logos
+├── core.py           # shared helpers (OLAT parsing, grading, archive)
+├── sidebar.py        # setup panel; returns context for the tabs
+├── tabs/             # one module per tab, each with render(ctx)
+│   ├── results.py
+│   ├── students.py
+│   ├── automail.py
+│   ├── archive.py
+│   └── examgen.py
 ├── index.html          # stlite entry point for GitHub Pages
 ├── requirements.txt
 ├── images/

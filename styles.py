@@ -1,0 +1,117 @@
+"""Global CSS and logo loading."""
+import streamlit as st
+
+import base64 as _b64, os as _os
+
+def _img_b64(path):
+    if _os.path.exists(path):
+        with open(path, "rb") as f:
+            return _b64.b64encode(f.read()).decode()
+    return None
+
+_dept_b64 = _img_b64("images/dept_logo.png")
+_uzh_b64  = _img_b64("images/uzh_logo.png")
+
+def inject_css():
+    st.markdown("""
+<style>
+/* ── Hide Streamlit chrome ───────────────────────────────────────────────── */
+#MainMenu, header [data-testid="stToolbar"],
+footer, [data-testid="stDeployButton"]          { display: none !important; }
+header { background: transparent !important; height: 0 !important; min-height: 0 !important; }
+
+/* ── Sidebar always expanded, hide collapse button ─────────────────────── */
+[data-testid="collapsedControl"] { display: none !important; }
+[data-testid="stSidebar"] [data-testid="stSidebarCollapsedControl"] { display: none !important; }
+button[data-testid="baseButton-header"] { display: none !important; }
+[data-testid="stSidebarCollapseButton"], [data-testid="stExpandSidebarButton"] { display: none !important; }
+/* Remove the empty sidebar header so the logos sit at the very top */
+[data-testid="stSidebarHeader"] { display: none !important; }
+[data-testid="stSidebarUserContent"] { padding-top: 0.75rem !important; }
+section[data-testid="stSidebar"] { min-width: 320px !important; width: 320px !important; transform: none !important; }
+
+/* ── Global font & background ───────────────────────────────────────────── */
+html, body, [class*="css"] { font-family: "Inter", "Segoe UI", sans-serif; }
+.stApp, .stApp * { color-scheme: light !important; }
+.stApp { background-color: #ffffff !important; color: #0f172a !important; }
+.main, .main * { color: #0f172a !important; background-color: transparent !important; }
+.main .block-container, [data-testid="stMainBlockContainer"] { padding-top: 1.25rem !important; padding-bottom: 2rem; max-width: 1200px; background-color: #ffffff !important; }
+/* Dataframe light theme ─────────────────────────────────────────────────── */
+[data-testid="stDataFrame"] { color-scheme: light !important; }
+[data-testid="stDataFrame"] iframe { color-scheme: light !important; }
+
+/* ── App title ───────────────────────────────────────────────────────────── */
+h1 { font-size: 1.75rem !important; font-weight: 700 !important; letter-spacing: -0.5px; color: #0f172a !important; margin-bottom: 0.25rem !important; }
+
+/* ── Sidebar ─────────────────────────────────────────────────────────────── */
+[data-testid="stSidebar"] { background: #0f172a !important; border-right: none; }
+[data-testid="stSidebar"], [data-testid="stSidebar"] *, [data-testid="stSidebar"] label, [data-testid="stSidebar"] p, [data-testid="stSidebar"] span, [data-testid="stSidebar"] div { color: #e2e8f0 !important; }
+[data-testid="stSidebar"] h1,
+[data-testid="stSidebar"] h2,
+[data-testid="stSidebar"] h3 { color: #f8fafc !important; font-size: 0.75rem !important; font-weight: 600 !important; text-transform: uppercase; letter-spacing: 0.08em; margin-top: 1.2rem !important; }
+[data-testid="stSidebar"] .stTextInput input,
+[data-testid="stSidebar"] .stNumberInput input { background: #1e293b !important; border: 1px solid #334155 !important; color: #f1f5f9 !important; border-radius: 6px !important; }
+[data-testid="stSidebar"] .stTextInput input::placeholder,
+[data-testid="stSidebar"] .stNumberInput input::placeholder,
+[data-testid="stSidebar"] input::placeholder { color: #94a3b8 !important; opacity: 1 !important; }
+[data-testid="stSidebar"] .stRadio label span { color: #e2e8f0 !important; }
+[data-testid="stSidebar"] .stCheckbox label span { color: #e2e8f0 !important; }
+[data-testid="stSidebar"] input::placeholder,
+[data-testid="stSidebar"] textarea::placeholder { color: #94a3b8 !important; opacity: 1 !important; }
+[data-testid="stSidebar"] hr { border-color: #1e293b !important; }
+[data-testid="stSidebar"] [data-testid="stFileUploader"] { background: #1e293b !important; border: 1px solid #334155 !important; border-radius: 8px !important; padding: 0.55rem 0.75rem 0.75rem !important; }
+[data-testid="stSidebar"] [data-testid="stFileUploader"] * { color: #94a3b8 !important; background: transparent !important; }
+[data-testid="stSidebar"] [data-testid="stFileUploaderDropzone"] { background: #1e293b !important; border: 1px dashed #334155 !important; }
+[data-testid="stSidebar"] .stNumberInput button { background: #334155 !important; color: #e2e8f0 !important; border: 1px solid #475569 !important; }
+[data-testid="stSidebar"] .stNumberInput button:hover { background: #475569 !important; }
+[data-testid="stSidebar"] .stNumberInput input { background: #1e293b !important; color: #f1f5f9 !important; }
+[data-testid="stSidebar"] .stAlert { background: #1e293b !important; border: 1px solid #334155 !important; font-size: 0.8rem !important; }
+[data-testid="stSidebar"] .stButton > button { background: #1e293b !important; border-color: #334155 !important; color: #e2e8f0 !important; width: 100%; }
+[data-testid="stSidebar"] .stButton > button:hover { background: #334155 !important; }
+
+/* ── Tabs ────────────────────────────────────────────────────────────────── */
+[data-testid="stTabs"] [role="tablist"] { gap: 1.75rem; border-bottom: 2px solid #e2e8f0; }
+[data-testid="stTabs"] [role="tab"] { padding: 0.5rem 0.1rem !important; }
+[data-testid="stTabs"] button[role="tab"] { font-size: 0.82rem !important; font-weight: 500 !important; color: #64748b !important; background: transparent !important; border: none !important; border-radius: 6px 6px 0 0 !important; padding: 0.45rem 0.9rem !important; transition: all 0.15s; }
+[data-testid="stTabs"] button[role="tab"]:hover { color: #0f172a !important; background: #f1f5f9 !important; }
+[data-testid="stTabs"] button[role="tab"][aria-selected="true"] { color: #2563eb !important; background: #eff6ff !important; border-bottom: 2px solid #2563eb !important; font-weight: 600 !important; }
+
+/* ── Buttons ─────────────────────────────────────────────────────────────── */
+.stButton > button { border-radius: 7px !important; font-size: 0.83rem !important; font-weight: 500 !important; padding: 0.38rem 1rem !important; border: 1.5px solid #e2e8f0 !important; background: #ffffff !important; color: #0f172a !important; transition: all 0.15s !important; box-shadow: 0 1px 2px rgba(0,0,0,0.06) !important; }
+.stButton > button:hover { background: #f8fafc !important; border-color: #94a3b8 !important; box-shadow: 0 2px 6px rgba(0,0,0,0.09) !important; }
+[data-testid="stDownloadButton"] > button { background: #f0fdf4 !important; border-color: #86efac !important; color: #166534 !important; }
+[data-testid="stDownloadButton"] > button:hover { background: #dcfce7 !important; }
+
+/* ── Inputs ──────────────────────────────────────────────────────────────── */
+.stTextInput input, .stNumberInput input, .stTextArea textarea { border-radius: 7px !important; border: 1.5px solid #e2e8f0 !important; font-size: 0.85rem !important; transition: border-color 0.15s !important; }
+.stTextInput input:focus, .stNumberInput input:focus, .stTextArea textarea:focus { border-color: #2563eb !important; box-shadow: 0 0 0 3px rgba(37,99,235,0.1) !important; }
+
+/* ── Metrics ─────────────────────────────────────────────────────────────── */
+[data-testid="stMetric"] { background: #f8fafc; border: 1.5px solid #e2e8f0; border-radius: 10px; padding: 0.7rem 1rem; }
+[data-testid="stMetricLabel"] { color: #64748b !important; font-size: 0.75rem !important; }
+[data-testid="stMetricValue"] { color: #0f172a !important; font-size: 1.4rem !important; font-weight: 700 !important; }
+
+/* ── Dataframes ──────────────────────────────────────────────────────────── */
+[data-testid="stDataFrame"] { border: 1.5px solid #e2e8f0 !important; border-radius: 10px !important; overflow: hidden; }
+
+/* ── Expanders ───────────────────────────────────────────────────────────── */
+[data-testid="stExpander"] { border: 1.5px solid #e2e8f0 !important; border-radius: 10px !important; background: #fafafa !important; }
+[data-testid="stExpander"] summary { font-size: 0.85rem !important; font-weight: 600 !important; color: #334155 !important; }
+
+/* ── Alerts ──────────────────────────────────────────────────────────────── */
+[data-testid="stAlert"] { border-radius: 8px !important; font-size: 0.83rem !important; }
+
+/* ── Headings ────────────────────────────────────────────────────────────── */
+.main h2 { font-size: 1.15rem !important; font-weight: 700 !important; color: #0f172a !important; }
+.main h3 { font-size: 0.95rem !important; font-weight: 600 !important; color: #334155 !important; }
+.main h4 { font-size: 0.88rem !important; font-weight: 600 !important; color: #475569 !important; }
+
+/* ── Divider ─────────────────────────────────────────────────────────────── */
+hr { border-color: #e2e8f0 !important; margin: 1rem 0 !important; }
+
+/* ── Multiselect tags ────────────────────────────────────────────────────── */
+[data-testid="stMultiSelect"] [data-baseweb="tag"] { background: #eff6ff !important; color: #1d4ed8 !important; border-radius: 5px !important; font-size: 0.78rem !important; }
+</style>
+""", unsafe_allow_html=True)
+
+
