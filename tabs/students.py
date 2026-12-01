@@ -20,6 +20,6 @@ def render(ctx):
     if not files_loaded:
         st.info(_msg)
     else:
-        t = results.rename(columns={"student_total": "Punkte", "percent_round": "Prozent", "grade": "Note"})
-        t = t[["Matrikelnummer", "Vorname", "Nachname", "Punkte", "Prozent", "Note"]].sort_values("Punkte", ascending=False)
-        html_table(with_name(t), grade_cols=("Note",), max_height=800)
+        t = results.rename(columns={"student_total": "Points", "percent_round": "Percent", "grade": "Grade"})
+        t = t[["Matrikelnummer", "Vorname", "Nachname", "Points", "Percent", "Grade"]].sort_values("Points", ascending=False)
+        html_table(with_name(t), grade_cols=("Grade",), max_height=800)

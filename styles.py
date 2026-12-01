@@ -55,6 +55,9 @@ h1 { font-size: 1.75rem !important; font-weight: 700 !important; letter-spacing:
 [data-testid="stSidebar"] .stNumberInput input::placeholder,
 [data-testid="stSidebar"] input::placeholder { color: #94a3b8 !important; opacity: 1 !important; }
 [data-testid="stSidebar"] .stRadio label span { color: #e2e8f0 !important; }
+[data-testid="stSidebar"] [data-baseweb="select"] > div { background: #1e293b !important; border: 1px solid #334155 !important; border-radius: 6px !important; }
+[data-testid="stSidebar"] [data-baseweb="select"] * { color: #f1f5f9 !important; }
+[data-testid="stSidebar"] [data-baseweb="select"] svg { fill: #94a3b8 !important; }
 [data-testid="stSidebar"] .stCheckbox label span { color: #e2e8f0 !important; }
 [data-testid="stSidebar"] input::placeholder,
 [data-testid="stSidebar"] textarea::placeholder { color: #94a3b8 !important; opacity: 1 !important; }

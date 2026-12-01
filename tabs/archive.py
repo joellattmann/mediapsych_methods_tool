@@ -49,14 +49,29 @@ def question_form(q, key, new=False):
     return fields, parts
 
 
-LABELS = {"title": "Title", "type": "Type", "topic": "Topic", "points": "Points", "statements": "Statements",
+LABELS = {"title": "Title", "type": "Type", "topic": "Topic", "points": "Points", "statements": "#",
+          "statement_list": "Statements (click to expand)",
           "used_in": "Used in", "planned_in": "Planned in", "edited_by": "Edited by", "edited_at": "Edited at",
           "created_by": "Created by", "source": "Source"}
 
 
-def display(df, cols):
-    """Copy of df[cols] with readable type names and column labels (for st.dataframe)."""
+def statement_lists(bank, qids):
+    """qid -> ["+  statement text", ...] for the list column."""
+    P = bank["Parts"]
+    P = P[P["qid"].isin(set(qids)) & (P["key"] != "TEXT")].sort_values(["qid", "pos"])
+    return {q: [f"{k or '?'}  {t}" for k, t in zip(g["key"], g["text"])] for q, g in P.groupby("qid")}
+
+
+STATEMENTS_COL = st.column_config.ListColumn("Statements (click to expand)", width="large")
+
+
+def display(df, cols, bank=None):
+    """Copy of df[cols] with readable type names and column labels (for st.dataframe).
+    With bank given, adds a 'Statements' list column (key + text of every statement)."""
     out = df[cols].copy()
+    if bank is not None:
+        lists = statement_lists(bank, df["qid"]) if len(df) else {}
+        out.insert(min(2, len(out.columns)), "statement_list", [lists.get(q, []) for q in df["qid"]])
     if "type" in out:
         out["type"] = out["type"].map(lambda t: qb.TYPE_LABEL.get(t, t))
     if "edited_at" in out:
@@ -129,10 +144,11 @@ def render(ctx):
     st.caption(f"{len(view)} of {len(df)} question(s)")
     cols = ["title", "type", "topic", "points", "statements", "used_in", "planned_in", "edited_by", "edited_at",
             "created_by", "source"]
-    sel = st.dataframe(display(view, cols), hide_index=True, use_container_width=True, height=320,
+    sel = st.dataframe(display(view, cols, bank), hide_index=True, use_container_width=True, height=360,
                        on_select="rerun", selection_mode="single-row", key="arc_table",
                        column_config={"Title": st.column_config.TextColumn(width="medium"),
-                                      "Statements": st.column_config.NumberColumn(width="small")})
+                                      "Statements (click to expand)": STATEMENTS_COL,
+                                      "#": st.column_config.NumberColumn(width="small")})
     rows = sel.selection.rows if sel and sel.selection else []
     if rows:
         st.session_state["arc_selected"] = view.loc[rows[0], "qid"]

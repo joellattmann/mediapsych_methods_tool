@@ -106,10 +106,12 @@ def _fmt_cell(v):
     return str(v)
 
 
-def html_table(df, html_cols=("Name",), grade_cols=(), cell_style=None, max_height=520):
+def html_table(df, html_cols=("Name",), grade_cols=(), cell_style=None, max_height=520, widths=None):
     """Render a read-only table: bold sticky headers, optional grade shading.
     cell_style(col, value) -> css string, for custom colouring."""
-    head = "".join(f"<th>{_html.escape(str(c))}</th>" for c in df.columns)
+    widths = {"Matrikelnummer": "9rem", **(widths or {})}
+    head = "".join(f'<th style="{"width:" + widths[c] + ";" if c in widths else ""}">{_html.escape(str(c))}</th>'
+                   for c in df.columns)
     body = []
     for _, r in df.iterrows():
         tds = []
@@ -125,7 +127,7 @@ def html_table(df, html_cols=("Name",), grade_cols=(), cell_style=None, max_heig
             tds.append(f'<td style="{style}{"text-align:right;" if num else ""}">{txt}</td>')
         body.append("<tr>" + "".join(tds) + "</tr>")
     st.markdown(
-        f"""<div style="max-height:{max_height}px;overflow:auto;border:1.5px solid #e2e8f0;border-radius:10px;">
+        f"""<div style="max-height:{max_height}px;overflow:auto;border:1.5px solid #e2e8f0;border-radius:10px;margin-bottom:1.6rem;">
 <table style="width:100%;border-collapse:collapse;font-size:0.85rem;">
 <thead><tr style="position:sticky;top:0;background:#f8fafc;">{head}</tr></thead>
 <tbody>{''.join(body)}</tbody></table></div>

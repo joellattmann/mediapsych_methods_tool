@@ -8,7 +8,7 @@ import streamlit as st
 
 import qbank as qb
 from core import validate_semester
-from tabs.archive import question_form, overview_table, display
+from tabs.archive import question_form, overview_table, display, STATEMENTS_COL
 
 try:
     from streamlit_sortables import sort_items
@@ -67,7 +67,7 @@ def render(ctx):
     gen = _gen()
     ver = st.session_state.get("gen_ver", 0)
     st.subheader("Exam Generator")
-    st.caption("1 · pick questions or single statements → 2 · drag to arrange and mix → "
+    st.caption("1 · pick questions → 2 · drag to arrange and mix → "
                "3 · edit on this page → 4 · download. Questions are marked *planned* in the archive on download "
                "and become *used* once that exam's OLAT results are recorded.")
 
@@ -112,54 +112,31 @@ def render(ctx):
             m &= df["missing_keys"] == 0
         view = df[m].reset_index(drop=True)
 
-    tab_q, tab_s = st.tabs(["Whole questions", "Single statements"])
-    with tab_q:
-        sel = st.dataframe(display(view, ["title", "type", "topic", "statements", "used_in", "planned_in"]),
-                           hide_index=True, use_container_width=True, height=260, on_select="rerun",
-                           selection_mode="multi-row", key=f"gen_table_{ver}")
-        rows = sel.selection.rows if sel and sel.selection else []
-        b1, b2, b3 = st.columns([1.4, 1.2, 2])
-        if b1.button(f"➕ Add {len(rows)} selected", disabled=not rows, key="gen_add_sel", type="primary"):
-            for r in rows:
-                gen.append(_from_archive(bank, view.loc[r, "qid"]))
-            _bump()
-            st.rerun()
-        new_type = b3.selectbox("Empty question type", qb.TYPES, key="gen_new_type",
-                                format_func=lambda t: qb.TYPE_LABEL[t], label_visibility="collapsed")
-        if b2.button("➕ Empty question", key="gen_add_empty"):
-            n = 4 if new_type == "KPRIM" else (0 if new_type == "ESSAY" else 2)
-            gen.append({"uid": _uid(), "src_qid": None, "type": new_type, "title": "", "stem": "",
-                        "points": "2" if new_type == "KPRIM" else "1", "topic": "", "min_len": "", "max_len": "",
-                        "parts": [{"pid": _uid(), "text": "", "key": "", "extra": "", "origin_pid": None,
-                                   "src_qid": None} for _ in range(n)]})
-            _bump()
-            st.rerun()
-    with tab_s:
-        st.caption("Pull individual statements from any question (filtered above) into a new or existing question.")
-        opts = {}
-        if not view.empty:
-            stt = qb.statements_table(bank, view["qid"])
-            for r in stt.itertuples():
-                p = {"pid": r.pid, "text": qb.clean(r.text), "key": qb.clean(r.key), "extra": qb.clean(r.extra),
-                     "origin_pid": r.origin_pid or r.pid}
-                opts[f"{str(r.title)[:40]} › {p['key'] or '?'} | {p['text'][:90]}  [{r.pid}]"] = (r.qid, p)
-        picked = st.multiselect("Statements", list(opts), key=f"gen_pick_st_{ver}",
-                                placeholder="Type to search statements…")
-        targets = ["New KPrim question"] + [_label(e, i) for i, e in enumerate(gen, 1) if e["type"] != "ESSAY"]
-        target = st.selectbox("Add to", targets, key=f"gen_target_{ver}")
-        if st.button("➕ Add statements", disabled=not picked, key="gen_add_st"):
-            new_parts = [dict(opts[k][1], pid=_uid(), src_qid=opts[k][0]) for k in picked]
-            if target == targets[0]:
-                first = qb.question_dict(bank, opts[picked[0]][0])
-                gen.append({"uid": _uid(), "src_qid": None, "type": "KPRIM", "title": first["title"],
-                            "stem": first["stem"], "points": "2", "topic": first["topic"], "min_len": "",
-                            "max_len": "", "parts": new_parts})
-            else:
-                uid = re.search(r"\[(\w+)\]$", target).group(1)
-                next(e for e in gen if e["uid"] == uid)["parts"].extend(new_parts)
-            _bump()
-            st.rerun()
-
+    st.caption("Tick questions to add them. Click a Statements cell to see all statements. "
+               "Single statements can be edited, dropped or moved after adding.")
+    sel = st.dataframe(display(view, ["title", "type", "topic", "statements", "used_in", "planned_in"], bank),
+                       hide_index=True, use_container_width=True, height=320, on_select="rerun",
+                       selection_mode="multi-row", key=f"gen_table_{ver}",
+                       column_config={"Title": st.column_config.TextColumn(width="medium"),
+                                      "Statements (click to expand)": STATEMENTS_COL,
+                                      "#": st.column_config.NumberColumn(width="small")})
+    rows = sel.selection.rows if sel and sel.selection else []
+    b1, b2, b3 = st.columns([1.4, 1.2, 2])
+    if b1.button(f"➕ Add {len(rows)} selected", disabled=not rows, key="gen_add_sel", type="primary"):
+        for r in rows:
+            gen.append(_from_archive(bank, view.loc[r, "qid"]))
+        _bump()
+        st.rerun()
+    new_type = b3.selectbox("Empty question type", qb.TYPES, key="gen_new_type",
+                            format_func=lambda t: qb.TYPE_LABEL[t], label_visibility="collapsed")
+    if b2.button("➕ Empty question", key="gen_add_empty"):
+        n = 4 if new_type == "KPRIM" else (0 if new_type == "ESSAY" else 2)
+        gen.append({"uid": _uid(), "src_qid": None, "type": new_type, "title": "", "stem": "",
+                    "points": "2" if new_type == "KPRIM" else "1", "topic": "", "min_len": "", "max_len": "",
+                    "parts": [{"pid": _uid(), "text": "", "key": "", "extra": "", "origin_pid": None,
+                               "src_qid": None} for _ in range(n)]})
+        _bump()
+        st.rerun()
     if not gen:
         st.info("No questions in the new exam yet.")
         return

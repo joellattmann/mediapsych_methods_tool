@@ -53,22 +53,22 @@ def render(ctx):
                     transform=ax.transAxes, va='top', ha='left', fontsize=9, color='gray')
             plt.tight_layout()
             st.pyplot(fig)
-            names = results.rename(columns={"student_total": "Punkte", "percent_round": "Prozent", "grade": "Note"})
-            failing = names[names["Note"] < 4].sort_values(["Note", "Punkte"], ascending=[False, False])
+            names = results.rename(columns={"student_total": "Points", "percent_round": "Percent", "grade": "Grade"})
+            failing = names[names["Grade"] < 4].sort_values(["Grade", "Points"], ascending=[False, False])
             st.write(f"**{len(failing)} student(s) currently failing:**")
-            html_table(with_name(failing[["Vorname", "Nachname", "Punkte", "Prozent", "Note"]]), grade_cols=("Note",))
+            html_table(with_name(failing[["Vorname", "Nachname", "Points", "Percent", "Grade"]]), grade_cols=("Grade",))
 
             kp = results[results["disc_pt"] == 1].copy()
             awarded = bool(ctx.award_kp)
-            st.write(f"**{len(kp)} student(s) eligible for Kulanzpunkt"
+            st.write(f"**{len(kp)} student(s) eligible for Kulanzpunkt (discretionary point)"
                      + (" (awarded):**" if awarded else " (not awarded yet):**"))
             if len(kp):
                 kp_tbl = pd.DataFrame({
                     "Vorname": kp["Vorname"], "Nachname": kp["Nachname"],
-                    "Punkte alt": kp["student_total"], "Punkte neu": kp["student_total"] + 1,
-                    "Note alt": kp["grade_before"], "Note neu": 4.0,
+                    "Points before": kp["student_total"], "Points after": kp["student_total"] + 1,
+                    "Grade before": kp["grade_before"], "Grade after": 4.0,
                 })
-                html_table(with_name(kp_tbl), grade_cols=("Note alt", "Note neu"))
+                html_table(with_name(kp_tbl), grade_cols=("Grade before", "Grade after"))
         with sub_items:
             item_analysis_view(ctx)
 
@@ -95,7 +95,7 @@ def item_analysis_view(ctx):
         "Question / statement": [(f"<b>{_e(t)}</b>" if lv == "question" else f"&nbsp;&nbsp;&nbsp;↳ {_e(t)}")
                                  for t, lv in zip(df["item"], df["level"])],
         "Type": df["type"], "Key": df["key"], "n": df["n"],
-        "Ø Punkte": df["mean"], "Max": df["max"],
+        "Avg points": df["mean"], "Max": df["max"],
         "Difficulty": df["p"], "Discrimination": df["r_it"], "Linked via": df["linked"],
     })
 
