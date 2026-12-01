@@ -152,9 +152,6 @@ def fmt(x):
 def validate_semester(s):
     return bool(re.fullmatch(r'(hs|fs)\d{2}', s.strip(), re.IGNORECASE))
 
-def archive_path_valid(path_str):
-    p = Path(path_str.strip())
-    return p.exists() and p.is_dir()
 
 ARCHIVE_FILE = "archive.xlsx"
 ARCHIVE_COLS = [
@@ -164,21 +161,23 @@ ARCHIVE_COLS = [
 ]
 DEDUP_KEYS = ["question_name", "section", "exam_name", "semester"]
 
-def archive_xlsx_path(archive_dir):
-    return Path(archive_dir.strip()) / ARCHIVE_FILE
-
-def load_archive(archive_dir):
-    p = archive_xlsx_path(archive_dir)
-    if not p.exists():
+# The archive lives in session state (browser memory). It is loaded from an
+# uploaded archive.xlsx and must be downloaded again to persist changes.
+# `archive_dir` is kept in the signatures for compatibility but unused.
+def load_archive(archive_dir=None):
+    df = st.session_state.get("archive_df")
+    if df is None:
         return pd.DataFrame(columns=ARCHIVE_COLS)
-    try:
-        return pd.read_excel(p)
-    except Exception:
-        return pd.DataFrame(columns=ARCHIVE_COLS)
+    return df.copy()
 
 def save_archive(archive_dir, df):
-    p = archive_xlsx_path(archive_dir)
-    df.to_excel(p, index=False)
+    st.session_state["archive_df"] = df.reset_index(drop=True)
+    st.session_state["archive_dirty"] = True
+
+def archive_xlsx_bytes(df):
+    buf = io.BytesIO()
+    df.to_excel(buf, index=False)
+    return buf.getvalue()
 
 def append_to_archive(archive_dir, new_rows_df):
     """Merge new_rows_df into archive, skipping rows already present on DEDUP_KEYS."""
@@ -205,7 +204,7 @@ def append_to_archive(archive_dir, new_rows_df):
 
 @st.cache_data
 def parse_olat(file_bytes):
-    df_raw = pd.read_excel(file_bytes, header=None)
+    df_raw = pd.read_excel(io.BytesIO(file_bytes), header=None)
     row0 = df_raw.iloc[0]
     row1 = df_raw.iloc[1]
 
@@ -231,7 +230,7 @@ def parse_olat(file_bytes):
         qs = [q for q, c in question_cols.items() if sec_col < c < next_col]
         EXAM[sec_name] = qs
 
-    df = pd.read_excel(file_bytes, skiprows=1)
+    df = pd.read_excel(io.BytesIO(file_bytes), skiprows=1)
     rename_map = {df.columns[i]: sec for sec, i in section_total_cols.items()}
     df = df.rename(columns=rename_map)
     for q_name, col_idx in question_cols.items():
@@ -284,26 +283,28 @@ with st.sidebar:
     # ── 1. Archive config (always shown) ─────────────────────────────────────
     st.subheader("1. Archive")
 
-    archive_dir_input = st.text_input(
-        "Archive folder path",
-        key="archive_dir_text",
-        placeholder="e.g. /Users/you/Documents/exam_archive",
-        help="Paste the full path to your archive folder. It will be created if it doesn't exist.",
+    archive_dir_input = ""  # no filesystem: archive is held in session state
+    archive_upload = st.file_uploader(
+        "archive.xlsx (optional)", type=["xlsx"], key="archive_upload",
+        help="Upload your current archive. Leave empty to start a new one.",
     )
-
-    if archive_dir_input.strip():
-        if st.button("📁 Create if missing"):
+    if archive_upload is not None:
+        _sig = (archive_upload.name, archive_upload.size)
+        if st.session_state.get("archive_sig") != _sig:
             try:
-                Path(archive_dir_input).mkdir(parents=True, exist_ok=True)
-                st.success("Folder ready.")
+                st.session_state["archive_df"] = pd.read_excel(archive_upload)
+                st.session_state["archive_sig"] = _sig
+                st.session_state["archive_dirty"] = False
             except Exception as e:
-                st.error(str(e))
-
-    archive_ok = archive_path_valid(archive_dir_input) if archive_dir_input.strip() else False
-    if archive_ok:
-        st.caption(f"✅ {Path(archive_dir_input).name}/")
-    elif archive_dir_input.strip():
-        st.caption("⚠️ Folder not found.")
+                st.error(f"Could not read archive: {e}")
+    archive_ok = True
+    _arc_status = st.empty()  # filled at end of script so the count reflects this run's edits
+    def _show_arc_status():
+        _n_arc = len(load_archive())
+        _arc_status.caption(f"✅ {_n_arc} question(s) in archive" if _n_arc else "Archive is empty (new archive).")
+    _show_arc_status()
+    st.caption("⚠️ Changes live only in this browser tab. "
+               "Download archive.xlsx (Exam Archive tab) before closing or reloading.")
 
     # ── 2. Exam metadata (always shown, used for archive save) ────────────────
     st.subheader("2. Exam metadata")
@@ -334,12 +335,12 @@ with st.sidebar:
     else:
         @st.cache_data
         def load_emails(file_bytes):
-            return pd.read_excel(file_bytes)
+            return pd.read_excel(io.BytesIO(file_bytes))
 
         @st.cache_data
         def parse_question_types(file_bytes):
             try:
-                df2 = pd.read_excel(file_bytes, sheet_name=1)
+                df2 = pd.read_excel(io.BytesIO(file_bytes), sheet_name=1)
                 df2.columns = [str(c).strip() for c in df2.columns]
                 titel_col = next((c for c in df2.columns if "Titel" in c and "Num" not in c), None)
                 typ_col   = next((c for c in df2.columns if c.strip().lower() == "typ"), None)
@@ -437,7 +438,7 @@ with st.sidebar:
                 sem_ok = validate_semester(sb_semester) if sb_semester.strip() else False
                 can_save = archive_ok and sb_exam_name.strip() and sem_ok
                 if not can_save:
-                    st.caption("Fill in archive path, exam name, and valid semester above to enable.")
+                    st.caption("Fill in exam name and valid semester above to enable.")
                 if st.button("💾 Save current exam to archive", disabled=not can_save):
                     try:
                         record_df = build_archive_record(
@@ -448,7 +449,6 @@ with st.sidebar:
                             source_filename=results_file.name,
                             question_types=question_types,
                         )
-                        Path(archive_dir_input).mkdir(parents=True, exist_ok=True)
                         n_added = append_to_archive(archive_dir_input, record_df)
                         st.success(f"Added {n_added} new question(s) to archive.")
                     except Exception as e:
@@ -678,7 +678,7 @@ with tab_archive:
     st.caption(
         "All exams saved via the sidebar appear here. "
         "You can also add individual questions manually. "
-        "Everything is stored in a single `archive.xlsx` in your archive folder."
+        "The archive is held in this browser tab only: download `archive.xlsx` to keep your changes."
     )
 
     if not archive_ok:
@@ -754,12 +754,12 @@ with tab_archive:
         st.dataframe(archive_df[show_cols].sort_values(sort_cols), use_container_width=True, hide_index=True)
 
         # Download archive
-        buf = io.BytesIO()
-        archive_df.to_excel(buf, index=False)
-        buf.seek(0)
-        st.download_button("📥 Download archive.xlsx", data=buf.getvalue(),
-                           file_name="archive.xlsx",
-                           mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+        if st.session_state.get("archive_dirty"):
+            st.warning("Archive has unsaved changes. Download it to keep them.")
+        st.download_button("📥 Download archive.xlsx", data=archive_xlsx_bytes(archive_df),
+                           file_name="archive.xlsx", type="primary",
+                           mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                           on_click=lambda: st.session_state.update(archive_dirty=False))
 
         # Delete a row
         st.markdown("#### Delete a question from archive")
@@ -771,7 +771,7 @@ with tab_archive:
             if st.button("🗑️ Delete this row", type="secondary"):
                 new_df = archive_df.drop(index=archive_df.index[int(row_idx)]).reset_index(drop=True)
                 save_archive(archive_dir_input, new_df)
-                st.success("Row deleted. Reload to refresh.")
+                st.rerun()
 
 # ═══════════════════════════════════════════════════════════════════════════════
 # EXAM GENERATOR TAB
@@ -782,7 +782,7 @@ with tab_examgen:
     st.caption("Build a new exam by selecting questions from the archive. Filter, reorder, then download as Excel.")
 
     if not archive_ok:
-        st.info("Set your archive folder in the sidebar first.")
+        st.info("Set up the archive in the sidebar first.")
         st.stop()
 
     archive_df_gen = load_archive(archive_dir_input)
@@ -953,3 +953,5 @@ with tab_examgen:
         )
     else:
         st.info("Add questions above to build the exam.")
+
+_show_arc_status()
