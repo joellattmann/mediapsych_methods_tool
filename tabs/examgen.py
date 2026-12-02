@@ -115,7 +115,7 @@ def render(ctx):
                "all statements. Single statements can be edited, dropped or moved below.")
     in_exam = {e.get("src_qid") for e in gen if e.get("src_qid")}
     table = display(view, ["title", "type", "topic", "statements", "used_in", "planned_in"], bank)
-    table.insert(0, "In exam", view["qid"].isin(in_exam).values if len(view) else [])
+    table.insert(0, "In exam", pd.Series(view["qid"].isin(in_exam).values if len(view) else [], dtype=bool))
     edited = st.data_editor(table, hide_index=True, use_container_width=True, height=320,
                             key=f"gen_table_{ver}", disabled=[c for c in table.columns if c != "In exam"],
                             column_config={"In exam": st.column_config.CheckboxColumn(width="small"),

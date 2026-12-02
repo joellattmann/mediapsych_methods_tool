@@ -26,6 +26,10 @@ with st.sidebar:
 for tab, mod in [(tab_results, results), (tab_students, students), (tab_automail_tb, automail),
                  (tab_archive, archive), (tab_examgen, examgen)]:
     with tab:
-        mod.render(ctx)
+        try:
+            mod.render(ctx)
+        except Exception as e:  # keep the other tabs usable if one fails
+            st.error(f"This tab hit an error: {e}")
+            st.exception(e)
 
 ctx._show_arc_status()
