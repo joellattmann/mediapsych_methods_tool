@@ -9,7 +9,7 @@ import streamlit as st
 
 import qbank as qb
 from core import validate_semester
-from tabs.archive import question_form, overview_table, display, STATEMENTS_COL, QTEXT_COL, TITLE_COL, USED_COL, ROW_H, search_box, apply_search, count_label
+from tabs.archive import question_form, overview_table, display, table_clicks, click_table, search_box, apply_search, count_label
 
 try:
     from streamlit_sortables import sort_items
@@ -148,29 +148,20 @@ def render(ctx):
         view = pd.DataFrame(columns=["qid", "qtext", "title", "type", "topic", "statements", "keys_ok", "used_in", "planned_in"])
     else:
         df = overview_table(bank)
-        term = search_box("gen_search", note="Tick a question to add it to the exam, untick to remove it.")
+        term = search_box("gen_search", note="Click a question to add it to the exam, click again to remove it.")
         view = apply_search(df, bank, term).reset_index(drop=True)
 
     count_label(len(view), len(Q) if not Q.empty else None)
     in_exam = {e.get("src_qid") for e in gen if e.get("src_qid")}
-    table = display(view, ["qtext", "type", "used_in", "title", "planned_in"], bank)
-    table.insert(0, "In exam", pd.Series(view["qid"].isin(in_exam).values if len(view) else [], dtype=bool))
-    edited = st.data_editor(table, hide_index=True, use_container_width=True, height=400, row_height=ROW_H,
-                            key=f"gen_table_{st.session_state.get('gen_tver', 0)}_{st.session_state.get('gen_search', '')}", disabled=[c for c in table.columns if c != "In exam"],
-                            column_config={"In exam": st.column_config.CheckboxColumn(width="small"),
-                                           "Question text": QTEXT_COL,
-                                           "Title": TITLE_COL, "Used in": USED_COL, "Planned in": USED_COL,
-                                           "Statements (click to expand)": STATEMENTS_COL,
-                                           "Keys complete": st.column_config.CheckboxColumn(width="small"),
-                                           "#": st.column_config.NumberColumn(width="small")})
-    if len(view):
-        ticked = set(view.loc[edited["In exam"].values, "qid"])
-        shown = set(view["qid"])
-        add = [q for q in view["qid"] if q in ticked and q not in in_exam]
-        remove = (in_exam & shown) - ticked
-        if add or remove:  # sync without rerun, so quick successive ticks are all kept
-            st.session_state["gen"] = gen = [e for e in gen if e.get("src_qid") not in remove]
-            gen.extend(_from_archive(bank, q) for q in add)
+    for q in table_clicks("gen_tbl"):  # a click toggles the question in / out of the exam
+        if q in in_exam:
+            st.session_state["gen"] = gen = [e for e in gen if e.get("src_qid") != q]
+            in_exam.discard(q)
+        elif q in set(Q["qid"]):
+            gen.append(_from_archive(bank, q))
+            in_exam.add(q)
+    click_table(display(view, ["qtext", "type", "used_in", "title", "planned_in"], bank), list(view["qid"]),
+                "gen_tbl", selected=in_exam, mode="toggle", max_height=420)
 
     def _add_empty(t):
         n = 4 if t == "KPRIM" else (0 if t == "ESSAY" else 2)

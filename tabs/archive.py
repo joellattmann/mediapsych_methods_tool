@@ -156,7 +156,7 @@ def gap_editor(gaps, key):
 
 
 LABELS = {"qtext": "Question text", "title": "Title", "type": "Type", "topic": "Topic", "points": "Points", "statements": "#",
-          "statement_list": "Statements (click to expand)", "keys_ok": "Keys complete",
+          "statement_list": "Statements", "keys_ok": "Keys complete",
           "used_in": "Used in", "planned_in": "Planned in", "edited_by": "Edited by", "edited_at": "Edited at",
           "created_by": "Created by", "source": "Source"}
 
@@ -190,6 +190,81 @@ def display(df, cols, bank=None):
     if "edited_at" in out:
         out["edited_at"] = out["edited_at"].astype(str).str.replace("T", " ")
     return out.rename(columns=LABELS)
+
+
+# ── clickable HTML table (wraps long question texts; st.dataframe cannot) ─────────────────────
+_CLICK_JS = r"""
+(function () {
+  if (window.__clickTbl) return; window.__clickTbl = true;
+  const doc = document; window.__clk = {};
+  doc.addEventListener("click", e => {
+    const tr = e.target.closest && e.target.closest("tr[data-rowid]"); if (!tr) return;
+    const tbl = tr.closest("table[data-tbl]"); if (!tbl) return;
+    if (String(window.getSelection ? window.getSelection() : "").length) return;  // let people select text
+    const key = tbl.dataset.tbl;
+    const inp = doc.querySelector('div[class*="st-key-' + key + '_clickwrap"] input'); if (!inp) return;
+    const log = (window.__clk[key] = window.__clk[key] || []);   // every click, so quick clicks are never lost
+    log.push(tr.dataset.rowid + "~" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6));
+    if (log.length > 40) log.splice(0, log.length - 40);
+    if (tbl.dataset.mode === "toggle") { const c = tr.querySelector(".ck"); if (c) c.classList.toggle("on"); }
+    else { tbl.querySelectorAll("tr.sel").forEach(r => r.classList.remove("sel")); tr.classList.add("sel"); }
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set;
+    inp.focus(); setter.call(inp, log.join(","));
+    inp.dispatchEvent(new Event("input", { bubbles: true }));
+    inp.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", code: "Enter", keyCode: 13, bubbles: true }));
+    inp.blur();
+  }, true);
+})();
+"""
+
+
+def table_clicks(key):
+    """Row ids clicked in click_table(key) since the last run, in click order."""
+    done = st.session_state.setdefault(f"{key}_done", set())
+    out = []
+    for tok in filter(None, str(st.session_state.get(f"{key}_click", "")).split(",")):
+        if tok not in done:
+            done.add(tok)
+            out.append(tok.rsplit("~", 1)[0])
+    return out
+
+
+def click_table(df, ids, key, selected=(), mode="select", max_height=460):
+    """Read-only HTML table; clicking a row reports its id via table_clicks(key).
+    mode="select": highlights the selected row; mode="toggle": first column is a tick box."""
+    import html as _h
+    import json
+    import streamlit.components.v1 as components
+    sel = set(selected)
+    cols = list(df.columns)
+    W = {"Question text": "min-width:340px;", "Statements": "width:230px;max-width:230px;",
+         "Title": "min-width:220px;", "Used in": "min-width:150px;", "Planned in": "min-width:150px;"}
+    head = ("<th style='width:2.2rem;'></th>" if mode == "toggle" else "") + "".join(
+        f"<th style='{W.get(c, '')}'>{_h.escape(c)}</th>" for c in cols)
+    body = []
+    for rid, (_, r) in zip(ids, df.iterrows()):
+        tds = []
+        if mode == "toggle":
+            tds.append(f"<td><span class='ck{' on' if rid in sel else ''}'></span></td>")
+        for c in cols:
+            v = r[c]
+            if c == "Statements":
+                items = "".join(f"<div class='stmt' title='{_h.escape(str(x), quote=True)}'>{_h.escape(str(x))}</div>"
+                                for x in (v or []))
+                tds.append(f"<td style='{W[c]}'>{items}</td>")
+            else:
+                txt = "" if v is None or (isinstance(v, float) and pd.isna(v)) else str(v)
+                tds.append(f"<td style='{W.get(c, '')}'>{_h.escape(txt)}</td>")
+        cls = " class='sel'" if mode == "select" and rid in sel else ""
+        body.append(f"<tr data-rowid='{_h.escape(str(rid), quote=True)}'{cls}>{''.join(tds)}</tr>")
+    st.markdown(
+        f"""<div class="ctbl" style="max-height:{max_height}px;"><table data-tbl="{key}" data-mode="{mode}">
+<thead><tr>{head}</tr></thead><tbody>{''.join(body)}</tbody></table></div>""", unsafe_allow_html=True)
+    with st.container(key=f"{key}_clickwrap"):
+        st.text_input("click", key=f"{key}_click", label_visibility="collapsed")
+    components.html("<script>(function(){const w=window.parent;if(w.__clickTbl)return;"
+                    "const s=w.document.createElement('script');s.textContent=" + json.dumps(_CLICK_JS) +
+                    ";w.document.head.appendChild(s);})();</script>", height=0)
 
 
 def count_label(n, total=None):
@@ -330,16 +405,10 @@ def item_archive(ctx):
     view = apply_search(df, bank, term).reset_index(drop=True)
     count_label(len(view), len(df))
     cols = ["qtext", "type", "points", "used_in", "title", "planned_in", "edited_by", "edited_at", "created_by", "source"]
-    sel = st.dataframe(display(view, cols, bank), hide_index=True, use_container_width=True, height=440, row_height=ROW_H,
-                       on_select="rerun", selection_mode="single-row", key=f"arc_table_{term}",
-                       column_config={"Question text": QTEXT_COL,
-                                      "Title": TITLE_COL, "Used in": USED_COL, "Planned in": USED_COL,
-                                      "Statements (click to expand)": STATEMENTS_COL,
-                                      "Keys complete": st.column_config.CheckboxColumn(width="small"),
-                                      "#": st.column_config.NumberColumn(width="small")})
-    rows = sel.selection.rows if sel and sel.selection else []
-    if rows:
-        st.session_state["arc_selected"] = view.loc[rows[0], "qid"]
+    for clicked in table_clicks("arc_tbl"):
+        st.session_state["arc_selected"] = clicked
+    click_table(display(view, cols, bank), list(view["qid"]), "arc_tbl",
+                selected=[st.session_state.get("arc_selected")])
     qid = st.session_state.get("arc_selected")
     if qid and qid in set(Q["qid"]):
         edit_section(bank, qid, user)

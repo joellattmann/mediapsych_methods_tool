@@ -164,6 +164,22 @@ hr { border-color: #e2e8f0 !important; margin: 1rem 0 !important; }
 
 /* ── Multiselect tags ────────────────────────────────────────────────────── */
 [data-testid="stMultiSelect"] [data-baseweb="tag"] { background: #eff6ff !important; color: #1d4ed8 !important; border-radius: 5px !important; font-size: 0.78rem !important; }
+/* ── clickable question tables (archive / generator) ── */
+div[class*="_clickwrap"] { display: none !important; }
+.ctbl { overflow: auto; border: 1.5px solid #e2e8f0; border-radius: 10px; margin-bottom: 1rem; }
+.ctbl table { width: 100%; border-collapse: collapse; font-size: 0.85rem; }
+.ctbl th { position: sticky; top: 0; z-index: 1; background: #f8fafc; font-weight: 600; color: #475569; text-align: left;
+  padding: 0.45rem 0.7rem; border-bottom: 1.5px solid #e2e8f0; white-space: nowrap; }
+.ctbl td { padding: 0.45rem 0.7rem; border-bottom: 1px solid #f1f5f9; vertical-align: top; color: #111827; }
+.ctbl tbody tr { cursor: pointer; }
+.ctbl tbody tr:hover td { background: #f8fafc; }
+.ctbl tbody tr.sel td { background: #eff6ff; }
+.ctbl .stmt { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: #4b5563; font-size: 0.8rem;
+  line-height: 1.45; }
+.ctbl .ck { display: inline-block; width: 16px; height: 16px; border: 1.5px solid #9ca3af; border-radius: 4px;
+  margin-top: 2px; background: #fff; }
+.ctbl .ck.on { background: #2563eb; border-color: #2563eb; }
+.ctbl .ck.on::after { content: "✓"; color: #fff; font-size: 12px; line-height: 13px; display: block; text-align: center; }
 </style>
 """, unsafe_allow_html=True)
 

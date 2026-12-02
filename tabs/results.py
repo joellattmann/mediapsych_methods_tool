@@ -121,7 +121,7 @@ def item_analysis_view(ctx, key=""):
         df = df[df["r_it"].fillna(1) < 0.2]
     tbl = pd.DataFrame({
         "#": df["no"], "Section": df["section"], "Type": df["no"].map(ia[ia["level"] == "question"].set_index("no")["type"]),
-        "Item": [(f"<b>{_e(t)}</b>" if lv == "question" else f'<div style="padding-left:1.4em;text-indent:-1.1em;">↳ {_e(t)}</div>')
+        "Item": [(f"<b>{_e(t)}</b>" if lv == "question" else f'<div style="padding-left:1.4em;text-indent:-1.1em;overflow-wrap:anywhere;">↳ {_e(str(t).replace(";", "; "))}</div>')
                                  for t, lv in zip(df["item"], df["level"])],
         "n": df["n"],
         "Ø": df["mean"], "Max": df["max"],
@@ -137,7 +137,8 @@ def item_analysis_view(ctx, key=""):
             return "background:#fef3c7;" if (v < 0.2 or v > 0.95) else ""
         return ""
     html_table(tbl, html_cols=("Item",), cell_style=style, max_height=700,
-               merge_by="#", merge_cols=("#", "Section", "Type"), widths={"Ø": "3.5rem", "n": "3rem", "Max": "3.5rem"})
+               merge_by="#", merge_cols=("#", "Section", "Type"), widths={"Ø": "3.5rem", "n": "3rem", "Max": "3.5rem", "Section": "6rem", "Type": "4.5rem",
+                       "Share correct": "6.5rem", "Discrimination": "7.5rem"})
     st.caption("Colours: discrimination 🟥 < 0.1 · 🟨 < 0.2 · 🟩 ≥ 0.2; share correct 🟨 very hard (< 0.2) or very easy (> 0.95).  \n"
                "– = everyone answered the same, so discrimination can't be calculated.")
 
