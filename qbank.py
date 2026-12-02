@@ -739,6 +739,22 @@ def infer_keys(it, data):
             continue
         mp, mm = pts[resp == "+"].mean(), pts[resp == "-"].mean()
         out.append("" if pd.isna(mp) or pd.isna(mm) or mp == mm else ("+" if mp > mm else "-"))
+    # statements everyone answered the same way: pick the key that best reproduces the OLAT scores
+    # (KPrim: 4 correct = full points, 3 correct = half, fewer = 0)
+    open_ = [j for j, k in enumerate(out) if k == "" and set(data.iloc[:, it["cols"]["parts"][j]].map(clean).unique()) <= {"+", "-", ""}]
+    if open_ and len(it["cols"]["parts"]) == 4 and len(open_) <= 2:
+        resp = [data.iloc[:, pc].map(clean) for pc in it["cols"]["parts"]]
+        full = pts.max() or 2
+
+        def fit(keys):
+            nc = sum((resp[j] == keys[j]).astype(int) for j in range(4))
+            pred = nc.map({4: full, 3: full / 2}).fillna(0)
+            return int((pred == pts).sum())
+        import itertools
+        best = max(itertools.product("+-", repeat=len(open_)),
+                   key=lambda combo: fit([dict(zip(open_, combo)).get(j, k) for j, k in enumerate(out)]))
+        for j, k in zip(open_, best):
+            out[j] = k
     return out
 
 

@@ -25,6 +25,11 @@ def _gen():
     return st.session_state.setdefault("gen", [])
 
 
+def _reset_table():
+    """Rebuild the pick table (needed when exam membership changes outside it)."""
+    st.session_state["gen_tver"] = st.session_state.get("gen_tver", 0) + 1
+
+
 def _bump():
     st.session_state["gen_ver"] = st.session_state.get("gen_ver", 0) + 1
 
@@ -97,7 +102,7 @@ def render(ctx):
     table = display(view, ["title", "type", "topic", "statements", "keys_ok", "used_in", "planned_in"], bank)
     table.insert(0, "In exam", pd.Series(view["qid"].isin(in_exam).values if len(view) else [], dtype=bool))
     edited = st.data_editor(table, hide_index=True, use_container_width=True, height=320,
-                            key=f"gen_table_{ver}", disabled=[c for c in table.columns if c != "In exam"],
+                            key=f"gen_table_{st.session_state.get('gen_tver', 0)}", disabled=[c for c in table.columns if c != "In exam"],
                             column_config={"In exam": st.column_config.CheckboxColumn(width="small"),
                                            "Title": st.column_config.TextColumn(width="medium"),
                                            "Statements (click to expand)": STATEMENTS_COL,
@@ -108,11 +113,9 @@ def render(ctx):
         shown = set(view["qid"])
         add = [q for q in view["qid"] if q in ticked and q not in in_exam]
         remove = (in_exam & shown) - ticked
-        if add or remove:
+        if add or remove:  # sync without rerun, so quick successive ticks are all kept
             st.session_state["gen"] = gen = [e for e in gen if e.get("src_qid") not in remove]
             gen.extend(_from_archive(bank, q) for q in add)
-            _bump()
-            st.rerun()
 
     def _add_empty(t):
         n = 4 if t == "KPRIM" else (0 if t == "ESSAY" else 2)
@@ -188,10 +191,12 @@ def render(ctx):
                 st.rerun()
             if c_rm.button("✕", key=f"rm_{eq['uid']}", help="Remove from exam"):
                 gen.remove(eq)
+                _reset_table()
                 _bump()
                 st.rerun()
     if st.button("Clear exam", key="gen_clear"):
         st.session_state["gen"] = []
+        _reset_table()
         _bump()
         st.rerun()
 

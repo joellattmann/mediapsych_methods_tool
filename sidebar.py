@@ -31,18 +31,12 @@ def render():
     )
     st.header("Setup")
 
-    # ── 0. Editor ─────────────────────────────────────────────────────────────
-    st.text_input("Your name", key="editor_name", placeholder="e.g. Max Mustermann",
-                  help="Optional. Stored with every archive edit (edited_by / created_by); empty = unknown.")
-    if not (st.session_state.get("editor_name") or "").strip():
-        st.caption("⚠️ Enter your name so archive edits are attributed.")
-
     # ── 1. Archive ────────────────────────────────────────────────────────────
     st.subheader("1. Archive")
     archive_dir_input = ""  # no filesystem: the archive lives in this browser tab
     bank = qb.get_bank()
     archive_upload = st.file_uploader(
-        "archive.xlsx (optional)", type=["xlsx"], key="archive_upload",
+        "Link archive (archive.xlsx, optional)", type=["xlsx"], key="archive_upload",
         help="Upload your saved archive. Leave empty to start a new one. Old-format archives are converted.",
     )
     if archive_upload is not None:
@@ -193,6 +187,8 @@ def render():
             height=0)
     st.caption("The archive lives in this browser tab only. Save it after later changes (Archive tab, "
                "Exam Generator).")
+    st.text_input("Your name (optional)", key="editor_name", placeholder="e.g. Max Mustermann",
+                  help="Stored with every archive change (created_by / edited_by). Empty = unknown.")
 
     files_loaded = bool(results_file and emails_file and is_added)
     if not (results_file and emails_file):
