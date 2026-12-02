@@ -257,7 +257,7 @@ def edit_section(bank, qid, user):
         qb.update_question(bank, qid, fields, parts, user)
         st.session_state[f"ver_{qid}"] = ver + 1
         st.rerun()
-    if b2.button("🗑️ Delete (to bin)", key=f"del_{qid}"):
+    if b2.button("🗑️ Delete", key=f"del_{qid}", help="Moves the question to the bin (restorable)."):
         qb.delete_question(bank, qid, user)
         st.session_state.pop("arc_selected", None)
         st.rerun()
