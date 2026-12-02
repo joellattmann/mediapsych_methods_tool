@@ -24,10 +24,27 @@ def render(ctx):
 
 
 def students_view(results):
-    """Student table: ID, name, points, percent, grade."""
-    t = results.rename(columns={"student_total": "Points", "percent_round": "Percent", "grade": "Grade"})
-    t = t[["Matrikelnummer", "Vorname", "Nachname", "Points", "Percent", "Grade"]].sort_values("Points", ascending=False)
-    t = t.rename(columns={"Matrikelnummer": "Student ID"})
-    t["Percent"] = t["Percent"].map(lambda v: f"{v}%")
+    """Student table: ID, name, points, percent, grade. With the Kulanzpunkt awarded, its students show the
+    new points / percent with the old values in brackets."""
+    r = results.sort_values("student_total", ascending=False)
+    kp = (r["student_total_kp"] != r["student_total"]) if "student_total_kp" in r else pd.Series(False, index=r.index)
+
+    def pts(row, new, old, suffix=""):
+        n, o = _f(row[new]), _f(row[old])
+        return f"{n}{suffix} ({o}{suffix})" if kp[row.name] else f"{o}{suffix}"
+
+    t = pd.DataFrame({
+        "Student ID": r["Matrikelnummer"], "Vorname": r["Vorname"], "Nachname": r["Nachname"],
+        "Points": [pts(row, "student_total_kp", "student_total") for _, row in r.iterrows()],
+        "Percent": [pts(row, "percent_kp", "percent_round", "%") for _, row in r.iterrows()],
+        "Grade": r["grade"],
+    })
     html_table(with_name(t), grade_cols=("Grade",), max_height=800, widths={"Student ID": "7rem"},
-               cell_style=lambda c, v: "text-align:right;" if c == "Percent" else "")
+               cell_style=lambda c, v: "text-align:right;" if c in ("Percent", "Points") else "")
+    if kp.any():
+        st.caption("Kulanzpunkt awarded: new points / percent, the values before it in brackets.")
+
+
+def _f(v):
+    v = float(v)
+    return str(int(v)) if v.is_integer() else f"{v:g}"
