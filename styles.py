@@ -164,6 +164,14 @@ hr { border-color: #e2e8f0 !important; margin: 1rem 0 !important; }
 
 /* ── Multiselect tags ────────────────────────────────────────────────────── */
 [data-testid="stMultiSelect"] [data-baseweb="tag"] { background: #eff6ff !important; color: #1d4ed8 !important; border-radius: 5px !important; font-size: 0.78rem !important; }
+/* statement editor: tick box centred under "Correct" */
+div[class*="_stmts"] div[data-testid="stElementContainer"]:has(div[data-testid="stCheckbox"]) {
+  display: flex !important; justify-content: center !important; width: 100% !important; }
+div[class*="_stmts"] div[data-testid="stCheckbox"] { width: auto !important; }
+div[class*="_stmts"] div[data-testid="stCheckbox"] label { width: auto !important; margin: 0 !important; }
+/* exam generator: questions indented under their section's Bearbeitungshinweis */
+div[class*="st-key-genq_"] { margin-left: 1.6rem; width: calc(100% - 1.6rem) !important; }
+div[class*="st-key-gensec_"] { margin-top: 0.6rem; }
 /* ── clickable question tables (archive / generator) ── */
 div[class*="_clickwrap"] { display: none !important; }
 .ctbl { overflow: auto; border: 1.5px solid #e2e8f0; border-radius: 10px; margin-bottom: 1rem; }

@@ -121,6 +121,28 @@ def _drag_script():
                     "</script>", height=0)
 
 
+def _hint(t):
+    """(section name, Bearbeitungshinweis) for a question type, as edited in the arrange view."""
+    h, txt = st.session_state.get(f"hintval_{t}", qb.DEFAULT_HINTS[t])  # kept while the fields are hidden
+    return st.session_state.get(f"hint_h_{t}", h), st.session_state.get(f"hint_t_{t}", txt)
+
+
+def _section_header(t, editable=True):
+    """Section name + Bearbeitungshinweis shown above each block of questions of one type."""
+    h, txt = _hint(t)
+    with st.container(key=f"gensec_{t}_{'e' if editable else uuid.uuid4().hex[:6]}"):
+        if editable:
+            st.session_state.setdefault(f"hint_h_{t}", h)
+            st.session_state.setdefault(f"hint_t_{t}", txt)
+            c1, c2 = st.columns([1, 4])
+            c1.text_input("Section", key=f"hint_h_{t}")
+            c2.text_input("Bearbeitungshinweis", key=f"hint_t_{t}")
+            st.session_state[f"hintval_{t}"] = (st.session_state[f"hint_h_{t}"], st.session_state[f"hint_t_{t}"])
+        else:
+            st.markdown(f"**{h}** · <span style='color:#6b7280;'>Bearbeitungshinweis: {txt}</span>",
+                        unsafe_allow_html=True)
+
+
 def render(ctx):
     bank = qb.get_bank()
     gen = _gen()
@@ -196,6 +218,7 @@ def render(ctx):
         _reset_table()
         _bump()
         st.rerun()
+    summary = st.empty()  # filled after the editors below, so it reflects this run's edits
     # apply an order dropped in the browser (written into the hidden field by the drag script)
     order = st.session_state.get("gen_order", "")
     if order:
@@ -232,8 +255,12 @@ def render(ctx):
                 _bump()
                 st.rerun()
     else:
-        st.caption("Drag a question to reorder. Open it to edit it and its statements.")
+        prev_type, shown_types = None, set()
         for i, eq in enumerate(list(gen)):
+            if eq["type"] != prev_type:  # new section: Bearbeitungshinweis above its questions (as in the Word file)
+                prev_type = eq["type"]
+                _section_header(eq["type"], editable=eq["type"] not in shown_types)
+                shown_types.add(eq["type"])
             warn = qb.validate(eq)
             head = _qlabel(eq, i + 1) + (f"  ⚠️ {'; '.join(warn)}" if warn else "  ✅")
             with st.container(key=f"genq_{eq['uid']}"):
@@ -253,23 +280,19 @@ def render(ctx):
                         st.rerun()
         _drag_script()
 
-    # ── Export ────────────────────────────────────────────────────────────────
-    st.markdown("##### Export")
     total = sum(qb.to_num(e.get("points")) or 0 for e in gen)
     warns = [(i, e, qb.validate(e)) for i, e in enumerate(gen, 1)]
     warns = [w for w in warns if w[2]]
-    st.write(f"**{len(gen)} questions · {total:g} points**" + (f" · ⚠️ {len(warns)} with warnings" if warns else ""))
-    if warns:
-        st.warning("Check before exporting:\n" + "\n".join(
-            f"- **{i}. {qb.clean(e.get('title')) or '(untitled)'}**: {', '.join(w)}" for i, e, w in warns))
-    title = st.text_input("Title in Word file", key="gen_doc_title",
-                          value=f'Prüfung "{name}", {sem.upper()}' if name else "")
-    hints = {}
-    with st.expander("Section instructions (Bearbeitungshinweis)"):
-        for t in dict.fromkeys(e["type"] for e in gen):
-            h, txt = qb.DEFAULT_HINTS[t]
-            c1, c2 = st.columns([1, 4])
-            hints[t] = (c1.text_input("Section", h, key=f"hint_h_{t}"), c2.text_input("Instruction", txt, key=f"hint_t_{t}"))
+    with summary.container():
+        st.write(f"**{len(gen)} questions · {total:g} points**" + (f" · ⚠️ {len(warns)} with warnings" if warns else ""))
+        if warns:
+            st.warning("Check before exporting:\n" + "\n".join(
+                f"- **{i}. {qb.clean(e.get('title')) or '(untitled)'}**: {', '.join(w)}" for i, e, w in warns))
+
+    # ── Export ────────────────────────────────────────────────────────────────
+    st.markdown("##### Export")
+    title = f'Prüfung "{name.strip()}", {sem.strip().upper()}' if name.strip() else ""
+    hints = {t: _hint(t) for t in dict.fromkeys(e["type"] for e in gen)}
     ready = bool(name.strip()) and sem_ok
     if not ready:
         st.caption("Enter exam name and semester above to enable downloads.")
@@ -296,4 +319,4 @@ def render(ctx):
         new = st.session_state["gen_committed"][1]
         st.success(f"Marked as planned for “{label}” in the archive"
                    + (f" ({new} new/changed question(s) added)" if new else "")
-                   + ". Save the archive in the sidebar.")
+                   + ". Save the archive with the round download button (bottom right).")

@@ -125,12 +125,6 @@ def render():
         matches = qb.match_items(qb.get_bank(), olat_items, wording, planned)
         n_linked = sum(1 for m in matches if qb.has_text(m["q"]))
         st.caption(f"{n_linked} of {len(olat_items)} question(s) linked to question texts.")
-        with st.expander("Show matching"):
-            for it, m in zip(olat_items, matches):
-                if qb.has_text(m["q"]):
-                    st.caption(f"✅ {it['title']}  →  {m['via']}")
-                else:
-                    st.caption(f"⚪ {it['title']}  →  no question text (title only)")
 
         # add to archive: one click records the exam and downloads the updated archive
         sem_ok = validate_semester(sb_semester) if sb_semester.strip() else False

@@ -62,8 +62,9 @@ def _choice_editor(qtype, parts, key, src_type=None):
     label = "Statement" if qtype == "KPRIM" else "Option"
     with st.container(border=True, key=f"{key}_stmts"):
         h1, h2, h3 = st.columns([12, 1.4, 0.6])
-        h1.markdown(f"<span style='font-size:0.85rem;color:#6b7280;'>{label}</span>", unsafe_allow_html=True)
-        h2.markdown("<span style='font-size:0.85rem;color:#6b7280;'>Correct</span>", unsafe_allow_html=True)
+        h1.markdown(f"<span style='font-size:0.9rem;font-weight:700;'>{label}</span>", unsafe_allow_html=True)
+        h2.markdown("<div style='text-align:center;font-size:0.9rem;font-weight:700;'>Correct</div>",
+                    unsafe_allow_html=True)
         out = []
         for rid, p in rows:
             c1, c2, c3 = st.columns([12, 1.4, 0.6], vertical_alignment="center")
@@ -228,11 +229,13 @@ _CLICK_JS = r"""
       const cks = [...tbl.querySelectorAll("tbody .ck")], all = cks.length && cks.every(c => c.classList.contains("on"));
       cks.forEach(c => c.classList.toggle("on", !all)); tr.querySelector(".ck").classList.toggle("on", !all);
       tok = "*all*";
-    } else if (tbl.dataset.mode === "toggle" || onCk) {
+    } else if (tbl.dataset.mode === "toggle") {
       const c = tr.querySelector(".ck"); if (c) c.classList.toggle("on");
-      tok = (tbl.dataset.mode === "toggle" ? "" : "ck:") + tr.dataset.rowid;
-    } else {
+      tok = tr.dataset.rowid;
+    } else {                                           // single selection: one tick, one highlighted row
       tbl.querySelectorAll("tr.sel").forEach(r => r.classList.remove("sel")); tr.classList.add("sel");
+      tbl.querySelectorAll("tbody .ck.on").forEach(c => c.classList.remove("on"));
+      const c = tr.querySelector(".ck"); if (c) c.classList.add("on");
       tok = tr.dataset.rowid;
     }
     const inp = doc.querySelector('div[class*="st-key-' + key + '_clickwrap"] input'); if (!inp) return;
@@ -262,8 +265,8 @@ def table_clicks(key):
 
 def click_table(df, ids, key, selected=(), mode="select", max_height=460, checked=None):
     """Read-only HTML table; clicks are reported via table_clicks(key).
-    mode="select": a row click selects it (highlighted); tick boxes (checked = set of ids) report "ck:<id>".
-    mode="toggle": a row click toggles its tick box. The header tick box reports "*all*"."""
+    mode="select": single selection; a row click selects it (highlighted, ticked if checked is given).
+    mode="toggle": a row click toggles its tick box; the header tick box reports "*all*"."""
     import html as _h
     import json
     import streamlit.components.v1 as components
@@ -274,8 +277,8 @@ def click_table(df, ids, key, selected=(), mode="select", max_height=460, checke
     W = {"Question text": "min-width:340px;", "Statements": "width:230px;max-width:230px;",
          "Title": "min-width:220px;", "Used in": "min-width:150px;", "Planned in": "min-width:150px;"}
     all_on = bool(ids) and all(i in checked for i in ids)
-    head = (f"<th class='ckcell' style='width:2.2rem;'><span class='ck{' on' if all_on else ''}'></span></th>"
-            if boxes else "") + "".join(
+    hbox = f"<span class='ck{' on' if all_on else ''}'></span>" if mode == "toggle" else ""  # select-all only when multi
+    head = (f"<th class='ckcell' style='width:2.2rem;'>{hbox}</th>" if boxes else "") + "".join(
         f"<th style='{W.get(c, '')}'>{_h.escape(c)}</th>" for c in cols)
     body = []
     for rid, (_, r) in zip(ids, df.iterrows()):
@@ -390,21 +393,22 @@ def exam_archive(ctx):
         st.info("No graded exams in the archive yet. Grade an exam (sidebar) and it appears here.")
         return
     view = E.sort_values(["date", "saved_at"], ascending=False).reset_index(drop=True)
-    tbl = pd.DataFrame({"Date": view["date"].astype(str), "Exam": view["exam"], "Students": view["n"],
-                        "Ø grade": view["mean_grade"],
+    def _num(v):
+        n = qb.to_num(v)
+        return "" if n is None else f"{n:g}"
+    tbl = pd.DataFrame({"Date": view["date"].astype(str), "Exam": view["exam"], "Students": view["n"].map(_num),
+                        "Ø grade": view["mean_grade"].map(_num),
                         "Passed": view["pass_rate"].map(lambda v: "" if pd.isna(v) else f"{float(v):g}%"),
-                        "Max points": view["max_points"], "Kulanzpunkt": view["kulanz"].map(qb.clean),
+                        "Max points": view["max_points"].map(_num), "Kulanzpunkt": view["kulanz"].map(qb.clean),
                         "Saved by": view["saved_by"].map(qb.clean),
                         "Saved at": view["saved_at"].astype(str).str.replace("T", " ")})
     st.markdown(f'<div style="text-align:right;font-size:0.8rem;color:#6b7280;margin-bottom:0.1rem;">'
                 f'{len(view)} exam{"s" if len(view) != 1 else ""}</div>', unsafe_allow_html=True)
-    sel = st.dataframe(tbl, hide_index=True, use_container_width=True, on_select="rerun",
-                       selection_mode="single-row", key="exam_arc_table",
-                       column_config={"Exam": st.column_config.TextColumn(width="large")})
-    rows = sel.selection.rows if sel and sel.selection else []
-    if rows:
-        st.session_state["exam_arc_selected"] = view.loc[rows[0], "exam"]
+    for clicked in table_clicks("exarc_tbl"):
+        if clicked != "*all*":
+            st.session_state["exam_arc_selected"] = clicked
     exam = st.session_state.get("exam_arc_selected")
+    click_table(tbl, list(view["exam"]), "exarc_tbl", selected=[exam], checked={exam}, max_height=320)
     if not exam or exam not in set(view["exam"]):
         return
     payload = qb.load_exam(bank, exam)
@@ -458,38 +462,18 @@ def item_archive(ctx):
         return
 
     df = overview_table(bank)
-    term = search_box("arc_search", note="Click a row to edit it, tick rows to delete several at once. Changes are saved in the browser only: the round download button "
+    term = search_box("arc_search", note="Click a row to edit it. Changes are saved in the browser only: the round download button "
                        "(bottom right) turns blue when there are new changes. After editing, download the archive file.")
     view = filter_row(apply_search(df, bank, term), "arc").reset_index(drop=True)
     count_label(len(view), len(df))
     cols = ["qtext", "type", "points", "used_in", "title", "planned_in", "edited_by", "edited_at", "created_by", "source"]
-    checked = st.session_state.setdefault("arc_checked", set())
     shown = list(view["qid"])
     for clicked in table_clicks("arc_tbl"):
-        if clicked == "*all*":  # header tick box: all shown rows on, or all off
-            if all(q in checked for q in shown):
-                checked.difference_update(shown)
-            else:
-                checked.update(shown)
-        elif clicked.startswith("ck:"):
-            checked.symmetric_difference_update({clicked[3:]})
-        else:
+        if clicked != "*all*":
             st.session_state["arc_selected"] = clicked
-    checked.intersection_update(set(Q["qid"]))
+    sel_q = st.session_state.get("arc_selected")
     click_table(display(view, cols, bank), shown, "arc_tbl",
-                selected=[st.session_state.get("arc_selected")], checked=checked)
-    if checked:
-        b1, b2, _ = st.columns([1.3, 1, 3])
-        if b1.button(f"🗑️ Delete selected ({len(checked)})", key="arc_bulk_del",
-                     help="Moves the ticked questions to the bin (restorable)."):
-            for q in list(checked):
-                qb.delete_question(bank, q, user)
-            checked.clear()
-            st.session_state.pop("arc_selected", None)
-            st.rerun()
-        if b2.button("Clear selection", key="arc_bulk_clear"):
-            checked.clear()
-            st.rerun()
+                selected=[sel_q], checked={sel_q})
     qid = st.session_state.get("arc_selected")
     if qid and qid in set(Q["qid"]):
         edit_section(bank, qid, user)
@@ -539,7 +523,7 @@ def edit_section(bank, qid, user):
         st.session_state["arc_saved_at"] = (qid, qb.now()[11:16])
         st.rerun()
     saved = st.session_state.get("arc_saved_at")
-    st.caption("Changes are saved automatically." + (f" ✓ Saved {saved[1]}" if saved and saved[0] == qid else ""))
+    st.caption("Changes are saved automatically." + (f" Saved {saved[1]}." if saved and saved[0] == qid else ""))
     U = bank["Usage"]
     hist = U[U["qid"] == qid]
     if not hist.empty:

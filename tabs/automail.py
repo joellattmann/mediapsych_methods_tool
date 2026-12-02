@@ -101,54 +101,7 @@ def render(ctx):
                    on_click=lambda: st.session_state.update(tb_text=generated))
         st.caption("Generated from the exam, sections, points and grading in the sidebar. Edit freely; "
                    "keep the {{placeholders}}, Thunderbird fills them in per student.")
-        raw_template = st.session_state["tb_text"]
-
-        COLORS = {
-            "personal": ("#1a6fb5", "#dbeafe"), "section": ("#7c3aed", "#ede9fe"),
-            "question": ("#065f46", "#d1fae5"), "summary": ("#b45309", "#fef3c7"),
-            "meta":     ("#be185d", "#fce7f3"),
-        }
-        def colorize(text):
-            import html as htmllib
-            personal_keys  = {"Vorname", "Nachname"}
-            summary_keys   = {"student_total_kp", "percent_kp", "grade"}
-            meta_keys      = {"disc_pt"}
-            section_slugs  = {slugify(s) for s in sections}
-            question_slugs = {f"{slugify(s)}_{i}" for s in sections for i in range(1, len(EXAM[s]) + 1)}
-            escaped = htmllib.escape(text)
-            def replacer(m):
-                key = m.group(1)
-                if key in personal_keys:    cat = "personal"
-                elif key in summary_keys:   cat = "summary"
-                elif key in meta_keys:      cat = "meta"
-                elif key in question_slugs: cat = "question"
-                elif key in section_slugs:  cat = "section"
-                else:                       cat = None
-                if cat:
-                    fg, bg = COLORS[cat]
-                    return f'<span style="background:{bg};color:{fg};border-radius:3px;padding:0 3px;font-weight:600;">{{{{{key}}}}}</span>'
-                return m.group(0)
-            return re.sub(r'\{\{([^}]+)\}\}', replacer, escaped).replace("\n", "<br>")
-
-        legend_items = [
-            ("personal", "Personal"), ("section", "Section totals"),
-            ("question", "Question points"), ("summary", "Final total / grade / %"), ("meta", "Discretionary point"),
-        ]
-        legend_html = " &nbsp; ".join(
-            f'<span style="background:{COLORS[k][1]};color:{COLORS[k][0]};border-radius:3px;padding:1px 6px;font-weight:600;font-size:0.85em;">{label}</span>'
-            for k, label in legend_items
-        )
-        st.markdown("**Legend:** " + legend_html, unsafe_allow_html=True)
-        col_raw, col_preview = st.columns(2)
-        with col_raw:
-            raw_template = st.text_area("Email text", key="tb_text", height=700, label_visibility="collapsed")
-        with col_preview:
-            st.markdown(
-                f'<div style="font-size:0.85em;background:#f8f9fa;border:1px solid #dee2e6;'
-                f'border-radius:8px;padding:0.8rem 1rem;line-height:1.6;height:700px;overflow-y:auto;">'
-                f'{colorize(raw_template)}</div>',
-                unsafe_allow_html=True,
-            )
+        raw_template = st.text_area("Email text", key="tb_text", height=700, label_visibility="collapsed")
 
         # ── Downloads ─────────────────────────────────────────────────────────
         d1, d2, d3 = st.columns(3)
