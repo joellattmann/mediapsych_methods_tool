@@ -55,8 +55,8 @@ mediapsych_methods_tool/
 2. **Archive** (section 1): upload your `archive.xlsx`, or start empty.
 3. **Question file** (optional, section 3): an OLAT import-format file or an item pool. Its questions are added to the archive and duplicates are merged.
 4. **Grading**: upload the OLAT results export and the e-mail list. Max points are detected per question (override possible); set cutoffs, optionally award the Kulanzpunkt.
-5. **Archive link** (automatic): as soon as exam name and semester are set, the results are added to the archive as *used*. If a question file is uploaded, results are matched to its best-fitting sheet; if the exam was built with the Exam Generator under the same name, it is linked to that. Otherwise questions are stored by title with placeholder statements, and their texts can be supplied later in the Exam Archive tab ("Supply question texts for an exam").
-6. **Save**: click **💾 Save archive.xlsx** in the sidebar before closing the tab.
+5. **Add exam to archive**: with exam name and semester set, click **📚 Add exam to archive & download**. This records the results as *used* and downloads the updated `archive.xlsx` in one step; grading unlocks afterwards. Questions are matched to the uploaded question file (best-fitting sheet), to an Exam Generator exam with the same name, or by title with placeholder statements whose texts can be supplied later in the Exam Archive tab.
+6. **Save**: after later changes (Archive tab, Exam Generator), click **💾 Save archive.xlsx** in the sidebar.
 
 ## Tabs
 

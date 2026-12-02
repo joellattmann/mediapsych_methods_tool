@@ -749,7 +749,7 @@ def _placeholder_parts(it, data):
     return [{"text": f"Statement {j}", "key": k, "extra": ""} for j, k in enumerate(keys, start=1)]
 
 
-def record_results(bank, file_bytes, label, user, wording=None, planned=None):
+def record_results(bank, file_bytes, label, user, wording=None, planned=None, dirty=True):
     """Link an OLAT results export to archive questions and record 'used' usage.
     Unmatched items become title-only questions. Returns a report dict incl. 'created_qids'."""
     items, data = students_data(file_bytes)
@@ -799,7 +799,8 @@ def record_results(bank, file_bytes, label, user, wording=None, planned=None):
                          "order": order, "olat_title": it["title"], "n": int(len(answered)), "pct_correct": pct,
                          "recorded_by": user, "recorded_at": ts})
     bank["Usage"] = _append(U.reset_index(drop=True), rows, U_COLS)
-    mark_dirty()
+    if dirty:
+        mark_dirty()
     return rep
 
 
@@ -869,7 +870,7 @@ def supply_wording(bank, label, wording, user):
     return rep
 
 
-def unrecord(bank, label, created_qids=()):
+def unrecord(bank, label, created_qids=(), dirty=True):
     """Undo an automatic recording: drop its usage rows and the title-only questions it created."""
     U = bank["Usage"]
     bank["Usage"] = U[~((U["exam"] == label) & (U["status"] == "used"))].reset_index(drop=True)
@@ -879,7 +880,8 @@ def unrecord(bank, label, created_qids=()):
     if drop:
         bank["Questions"] = bank["Questions"][~bank["Questions"]["qid"].isin(drop)].reset_index(drop=True)
         bank["Parts"] = bank["Parts"][~bank["Parts"]["qid"].isin(drop)].reset_index(drop=True)
-    mark_dirty()
+    if dirty:
+        mark_dirty()
 
 
 def item_analysis(items, data, matches):

@@ -59,27 +59,6 @@ def render():
                 st.error(f"Could not read archive: {e}")
 
     archive_ok = True
-    _arc_status = st.empty()  # filled at end of script so it reflects this run's edits
-
-    def _show_arc_status():
-        b = qb.get_bank()
-        dirty = st.session_state.get("archive_dirty", False)
-        with _arc_status.container():
-            nq = len(b["Questions"])
-            st.caption(f"{nq} question(s) · {len(b['Parts'])} statement(s) · {len(b['Bin_Questions'])} in bin"
-                       if nq else "Archive is empty (new archive).")
-            st.download_button("💾 Save archive.xlsx" + (" (unsaved changes)" if dirty else ""),
-                               data=qb.cached_xlsx(), file_name="archive.xlsx",
-                               type="primary" if dirty else "secondary", key="save_archive_sb",
-                               mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-                               on_click=lambda: st.session_state.update(archive_dirty=False),
-                               use_container_width=True)
-        # warn before closing the tab with unsaved changes
-        components.html(
-            "<script>try{window.parent.onbeforeunload=%s;}catch(e){}</script>"
-            % ("function(e){e.preventDefault();e.returnValue='';return '';}" if dirty else "null"),
-            height=0)
-    st.caption("The archive lives in this browser tab only. Save it before closing or reloading.")
 
     # ── 2. Exam metadata (always shown, used for archive save) ────────────────
     st.subheader("2. Exam metadata")
@@ -135,6 +114,7 @@ def render():
     # link the results export to archive questions
     label = qb.exam_label(sb_exam_name, sb_semester, sb_exam_type)
     wording, planned, matches, olat_items, olat_data = None, None, [], [], None
+    is_added = False
     if results_file is not None:
         olat_items, olat_data = qb.students_data(results_file.getvalue())
         link = "title"
@@ -152,27 +132,73 @@ def render():
         n_linked = sum(1 for m in matches if m["q"] and qb.clean(m["q"].get("stem")))
         st.caption(f"{n_linked} of {len(olat_items)} question(s) linked to question texts.")
 
-        # record in the archive automatically (redone when the file, name or link changes)
+        # add to archive: one click records the exam and downloads the updated archive
         sem_ok = validate_semester(sb_semester) if sb_semester.strip() else False
         if sb_exam_name.strip() and sem_ok:
             sig = (results_file.name, results_file.size, label, link)
             prev = st.session_state.get("recorded")
-            if not prev or prev["sig"] != sig:
-                if prev and prev["sig"][:2] == sig[:2]:
-                    qb.unrecord(qb.get_bank(), prev["label"], prev["created"])
-                rep = qb.record_results(qb.get_bank(), results_file.getvalue(), label, qb.editor_name(),
-                                        wording=wording, planned=planned)
-                st.session_state["recorded"] = {"sig": sig, "label": label, "created": rep["created_qids"],
-                                                "rep": rep}
-            rep = st.session_state["recorded"]["rep"]
-            st.caption(f"📚 Added to archive as used in “{label}” ({rep['items']} questions"
-                       + (f", {rep['created']} title only" if rep["created"] else "") + ").")
+            is_added = bool(prev and prev["sig"] == sig)
+            if is_added:
+                rep = prev["rep"]
+                st.success(f"Added to archive as used in “{label}” ({rep['items']} questions"
+                           + (f", {rep['created']} title only" if rep["created"] else "") + ").")
+            else:
+                pkey = (sig, st.session_state.get("bank_rev", 0), qb.editor_name())
+                pv = st.session_state.get("_preview")
+                if not pv or pv["key"] != pkey:
+                    nb = {k: v.copy() for k, v in qb.get_bank().items()}
+                    if prev and prev["sig"][:2] == sig[:2]:  # same file, new name/link: replace old record
+                        qb.unrecord(nb, prev["label"], prev["created"], dirty=False)
+                    rep = qb.record_results(nb, results_file.getvalue(), label, qb.editor_name(),
+                                            wording=wording, planned=planned, dirty=False)
+                    pv = {"key": pkey, "bank": nb, "rep": rep, "xlsx": qb.bank_to_xlsx(nb),
+                          "sig": sig, "label": label}
+                    st.session_state["_preview"] = pv
+
+                def _commit():
+                    p_ = st.session_state["_preview"]
+                    st.session_state["bank"] = p_["bank"]
+                    st.session_state["recorded"] = {"sig": p_["sig"], "label": p_["label"],
+                                                    "created": p_["rep"]["created_qids"], "rep": p_["rep"]}
+                    qb.bump_rev()
+                    st.session_state["archive_dirty"] = False
+
+                st.download_button("📚 Add exam to archive & download", data=pv["xlsx"], file_name="archive.xlsx",
+                                   type="primary", on_click=_commit, use_container_width=True, key="add_exam",
+                                   mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+                st.caption(f"Adds “{label}” to the archive and downloads the updated archive.xlsx. "
+                           "Grading starts after this.")
         else:
             st.caption("📚 Enter exam name and semester (section 2) to add this exam to the archive.")
 
-    files_loaded = bool(results_file and emails_file)
-    if not files_loaded:
+    _arc_status = st.empty()  # filled at end of script so it reflects this run's edits
+
+    def _show_arc_status():
+        b = qb.get_bank()
+        dirty = st.session_state.get("archive_dirty", False)
+        with _arc_status.container():
+            nq = len(b["Questions"])
+            st.caption(f"{nq} question(s) · {len(b['Parts'])} statement(s) · {len(b['Bin_Questions'])} in bin"
+                       if nq else "Archive is empty (new archive).")
+            st.download_button("💾 Save archive.xlsx" + (" (unsaved changes)" if dirty else ""),
+                               data=qb.cached_xlsx(), file_name="archive.xlsx",
+                               type="primary" if dirty else "secondary", key="save_archive_sb",
+                               mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                               on_click=lambda: st.session_state.update(archive_dirty=False),
+                               use_container_width=True)
+        # warn before closing the tab with unsaved changes
+        components.html(
+            "<script>try{window.parent.onbeforeunload=%s;}catch(e){}</script>"
+            % ("function(e){e.preventDefault();e.returnValue='';return '';}" if dirty else "null"),
+            height=0)
+    st.caption("The archive lives in this browser tab only. Save it after later changes (Archive tab, "
+               "Exam Generator).")
+
+    files_loaded = bool(results_file and emails_file and is_added)
+    if not (results_file and emails_file):
         st.info("Upload results and e-mail list to grade.")
+    elif not is_added:
+        st.info("Add the exam to the archive (above) to start grading.")
     else:
         @st.cache_data
         def load_emails(file_bytes):
@@ -191,7 +217,9 @@ def render():
             files_loaded = False
         else:
             results = results_raw[cols].copy()
-            st.success(f"{len(results)} students, {len(sections)} sections")
+            _test = results["Vorname"].astype(str).isin({"testuser", "res-user"})
+            st.success(f"{int((~_test).sum())} students, {len(sections)} sections"
+                       + (f" ({int(_test.sum())} test user(s) excluded)" if _test.any() else ""))
 
             # ── 4. Max points (detected) ──────────────────────────────────────
             st.subheader("4. Max points")
