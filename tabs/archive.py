@@ -50,13 +50,15 @@ def parts_editor(qtype, parts, key, src_type=None):
     if qtype in CHOICE:
         src = src_type if src_type in CHOICE else qtype  # read ticks with the type the keys were written for
         parts = [p for p in parts if p.get("key") != "TEXT"]
-        df = pd.DataFrame([{"text": p.get("text", ""), "correct": _is_correct(src, p.get("key")),
+        df = pd.DataFrame([{"text": p.get("text", ""), "correct": _is_correct(src, p.get("key")), "clear": False,
                             "key": p.get("key", ""), "pid": p.get("pid", "")} for p in parts],
-                          columns=["text", "correct", "key", "pid"])
+                          columns=["text", "correct", "clear", "key", "pid"])
         df["correct"] = df["correct"].astype("boolean")
+        df["clear"] = df["clear"].astype(bool)
         cfg = {"text": st.column_config.TextColumn("Statement" if qtype == "KPRIM" else "Option", width="large"),
-               "correct": st.column_config.CheckboxColumn("Correct", width="small",
+               "correct": st.column_config.CheckboxColumn("Correct", width=80,
                                                           help="Ticked = correct / true. Empty = not known yet."),
+               "clear": st.column_config.CheckboxColumn("✕", width=44, help="Tick to empty this statement."),
                "key": None, "pid": None}
         fixed = qtype == "KPRIM" and len(df) == 4
         out = st.data_editor(df, column_config=cfg, num_rows="fixed" if fixed else "dynamic", hide_index=True,
@@ -67,8 +69,11 @@ def parts_editor(qtype, parts, key, src_type=None):
         rows = []
         for r in out.to_dict("records"):
             text = "" if r["text"] is None or (isinstance(r["text"], float) and pd.isna(r["text"])) else str(r["text"])
-            if not text.strip():
+            if r.get("clear") is True:  # ✕ ticked: empty the statement, keep the row
+                rows.append({"text": "", "key": "", "extra": "", "pid": r.get("pid") or ""})
                 continue
+            if not text.strip() and not r.get("pid"):
+                continue  # untouched new row
             corr = r["correct"]
             corr = None if corr is None or corr is pd.NA or (isinstance(corr, float) and pd.isna(corr)) else bool(corr)
             old = (r.get("key") or "") if src == qtype else ""
@@ -130,8 +135,8 @@ def question_form(q, key, new=False):
 
 def gap_editor(gaps, key):
     """Accepted answers of a short-answer Lückentext (one row per gap)."""
-    df = pd.DataFrame([{"answers": qb.clean(g.get("text")).replace(";", "; "), "points": qb.clean(g.get("key")) or "1",
-                        "length": qb.clean(g.get("extra")) or "30", "pid": g.get("pid", "")} for g in gaps]
+    df = pd.DataFrame([{"answers": qb.clean(g.get("text")).replace(";", "; "), "points": qb.clean(g.get("key")),
+                        "length": qb.clean(g.get("extra")), "pid": g.get("pid", "")} for g in gaps]
                       or [{"answers": "", "points": "1", "length": "30", "pid": ""}],
                       columns=["answers", "points", "length", "pid"])
     out = st.data_editor(df, hide_index=True, use_container_width=True, key=key, num_rows="fixed",
@@ -270,9 +275,27 @@ def render(ctx):
     bin_section(bank, user)
 
 
+def _changed(q, fields, parts):
+    """True if the form differs from the stored question."""
+    for k, v in fields.items():
+        if k == "type" and q.get("type") not in qb.TYPES and v == qb.TYPES[0]:
+            continue  # unknown stored type shown with the default
+        if qb.clean(v) != qb.clean(q.get(k)):
+            return True
+    old = [(qb.clean(p["text"]), qb.clean(p["key"]), qb.clean(p.get("extra"))) for p in q.get("parts", [])]
+    new = [(qb.clean(p["text"]), qb.clean(p["key"]), qb.clean(p.get("extra"))) for p in parts]
+    return old != new
+
+
 def edit_section(bank, qid, user):
     q = qb.question_dict(bank, qid)
-    st.markdown(f"#### Edit: {q['title'] or '(untitled)'}")
+    h_l, h_r = st.columns([6, 1], vertical_alignment="center")
+    h_l.markdown(f"#### Edit: {q['title'] or '(untitled)'}")
+    if h_r.button("🗑️ Delete", key=f"del_{qid}", help="Moves the question to the bin (restorable).",
+                  use_container_width=True):
+        qb.delete_question(bank, qid, user)
+        st.session_state.pop("arc_selected", None)
+        st.rerun()
     meta = f"created {q['created_at']} by {q['created_by']}"
     if q.get("edited_at"):
         meta += f" · last edited {q['edited_at']} by {q['edited_by']}"
@@ -281,15 +304,15 @@ def edit_section(bank, qid, user):
     st.caption(meta)
     ver = st.session_state.setdefault(f"ver_{qid}", 0)
     fields, parts = question_form(q, key=f"e_{qid}_{ver}")
-    b1, b2, _ = st.columns([1, 1, 4])
-    if b1.button("💾 Save changes", key=f"save_{qid}", type="primary"):
+    # autosave: any committed change (Enter, leaving a field, a table edit) is stored right away
+    if _changed(q, fields, parts):
         qb.update_question(bank, qid, fields, parts, user)
-        st.session_state[f"ver_{qid}"] = ver + 1
+        if any(not qb.clean(p["text"]) for p in parts) or any(p.get("pid") == "" for p in parts):
+            st.session_state[f"ver_{qid}"] = ver + 1  # rebuild the table after ✕ / new rows
+        st.session_state["arc_saved_at"] = (qid, qb.now()[11:16])
         st.rerun()
-    if b2.button("🗑️ Delete", key=f"del_{qid}", help="Moves the question to the bin (restorable)."):
-        qb.delete_question(bank, qid, user)
-        st.session_state.pop("arc_selected", None)
-        st.rerun()
+    saved = st.session_state.get("arc_saved_at")
+    st.caption("Changes are saved automatically." + (f" ✓ Saved {saved[1]}" if saved and saved[0] == qid else ""))
     U = bank["Usage"]
     hist = U[U["qid"] == qid]
     if not hist.empty:

@@ -33,3 +33,13 @@ for tab, mod in [(tab_results, results), (tab_students, students), (tab_automail
             st.exception(e)
 
 ctx._show_arc_status()
+
+# floating "download archive" button (bottom right), always the latest state of the archive
+import qbank as qb
+if len(qb.get_bank()["Questions"]):
+    dirty = st.session_state.get("archive_dirty", False)
+    with st.container(key="float_save" + ("_dirty" if dirty else "")):
+        st.download_button("⬇", data=qb.cached_xlsx(), file_name="archive.xlsx", key="float_save_btn",
+                           help="Download the updated archive.xlsx" + (" (unsaved changes)" if dirty else ""),
+                           mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                           on_click=lambda: st.session_state.update(archive_dirty=False))

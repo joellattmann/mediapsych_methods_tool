@@ -105,6 +105,15 @@ div[class*="st-key-genrm_"] button { border: none !important; background: transp
   padding: 0.2rem 0.55rem !important; min-height: 0 !important; color: #6b7280 !important; }
 div[class*="st-key-genrm_"] button:hover { color: #dc2626 !important; background: #fef2f2 !important; }
 
+/* floating download-archive button, bottom right */
+div[class*="st-key-float_save"] { position: fixed !important; right: 28px; bottom: 28px; width: auto !important; z-index: 1000; }
+div[class*="st-key-float_save"] button { width: 58px !important; height: 58px !important; min-height: 0 !important;
+  border-radius: 50% !important; padding: 0 !important; font-size: 1.5rem !important;
+  background: #6b7280 !important; border: none !important; box-shadow: 0 6px 18px rgba(0,0,0,0.18) !important; }
+div[class*="st-key-float_save"] button * { color: #ffffff !important; font-size: 1.5rem !important; }
+div[class*="st-key-float_save_dirty"] button { background: #2563eb !important; }
+div[class*="st-key-float_save"] button:hover { filter: brightness(1.1); transform: translateY(-1px); }
+
 /* hidden field that carries the drag-and-drop order of exam questions */
 div[class*="st-key-gen_order_wrap"] { display: none !important; }
 
