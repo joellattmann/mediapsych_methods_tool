@@ -111,6 +111,8 @@ def render(ctx):
                 st.session_state["arc_selected"] = qid
                 st.rerun() if created else st.info("An identical question already exists. It was selected.")
 
+    supply_section(bank, user)
+
     Q = bank["Questions"]
     if Q.empty:
         st.info("Archive is empty. Upload an archive or question files in the sidebar, or add questions manually.")
@@ -195,6 +197,47 @@ def edit_section(bank, qid, user):
                        .rename(columns={"statement": "Statement", "exam": "Exam", "pct_correct": "% correct"})
                 st.caption("Per statement (follows the statement across exams it was mixed into)")
                 st.dataframe(ph, hide_index=True, use_container_width=True)
+
+
+def supply_section(bank, user):
+    """Add question texts to an exam that was recorded from OLAT results only."""
+    exams = qb.used_exams(bank)
+    Q = bank["Questions"]
+    U = bank["Usage"]
+    missing = {}
+    for ex in exams:
+        q = U[(U["exam"] == ex) & (U["status"] == "used") & U["pid"].isna()]["qid"]
+        missing[ex] = int((Q[Q["qid"].isin(q)]["stem"].map(qb.clean) == "").sum())
+    todo = [e for e in exams if missing[e]]
+    with st.expander(f"📝 Supply question texts for an exam" + (f" ({len(todo)} exam(s) without texts)" if todo else "")):
+        if not exams:
+            st.caption("No exams recorded yet. Upload an OLAT results export in the sidebar.")
+            return
+        ex = st.selectbox("Exam", todo or exams, key="sup_exam",
+                          format_func=lambda e: f"{e} · {missing[e]} question(s) without text")
+        f = st.file_uploader("Question file for this exam", type=["xlsx"], key="sup_file",
+                             help="OLAT import-format file. The sheet that fits the exam best is used; "
+                                  "matching is by title and order.")
+        if f is None:
+            return
+        qs, rep = qb.parse_question_workbook(f.getvalue())
+        sheets = {}
+        for q in qs:
+            if q.get("_sheet"):
+                sheets.setdefault(q["_sheet"], []).append(q)
+        if not sheets:
+            st.warning("No OLAT import-format sheet found in this file.")
+            return
+        titles = U[(U["exam"] == ex) & (U["status"] == "used") & U["pid"].isna()].sort_values("order")["olat_title"]
+        best = qb.best_sheet(sheets, list(titles)) or list(sheets)[0]
+        names = list(sheets)
+        sheet = st.selectbox("Sheet", names, index=names.index(best), key="sup_sheet") if len(names) > 1 else names[0]
+        if st.button("Apply question texts", type="primary", key="sup_apply"):
+            qb.import_questions(bank, qs, user, f"file: {f.name}")
+            r = qb.supply_wording(bank, ex, sheets[sheet], user)
+            st.success(f"{r['filled'] + r['merged']} question(s) got their texts"
+                       + (f", {r['kept']} already had texts" if r["kept"] else "")
+                       + (f", {r['unmatched']} not found in the sheet" if r["unmatched"] else "") + ".")
 
 
 def bin_section(bank, user):

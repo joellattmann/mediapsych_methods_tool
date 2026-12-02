@@ -162,7 +162,7 @@ def bank_from_xlsx(file_bytes):
     # old flat archive (one row per question, stats only)
     df = pd.read_excel(xl, xl.sheet_names[0])
     if "question_name" not in df.columns:
-        raise ValueError("Not an archive file. Upload question files under 'Question files' instead.")
+        raise ValueError("Not an archive file. Upload it under 'Question file' instead.")
     bank = empty_bank()
     qs, us = [], []
     for _, r in df.iterrows():
@@ -691,7 +691,9 @@ def match_items(bank, items, wording=None, planned=None):
                 o.update(q=wq, via="wording", qid=find_duplicate(bank, wq))
     if planned:
         U = bank["Usage"]
-        pl = U[(U["exam"] == planned) & (U["status"] == "planned") & U["pid"].isna()].sort_values("order")
+        pl = U[(U["exam"] == planned) & U["pid"].isna()]
+        # planned rows (exam not yet recorded) or, once recorded, its used rows
+        pl = pl[pl["status"] == ("planned" if (pl["status"] == "planned").any() else "used")].sort_values("order")
         cands = [(r["olat_title"] or _title(bank, r["qid"]), r["qid"]) for _, r in pl.iterrows()]
         for o, qid in zip(out, _occurrence_match(items, cands)):
             if qid and not o["q"]:
@@ -797,6 +799,72 @@ def record_results(bank, file_bytes, label, user, wording=None, planned=None):
                          "order": order, "olat_title": it["title"], "n": int(len(answered)), "pct_correct": pct,
                          "recorded_by": user, "recorded_at": ts})
     bank["Usage"] = _append(U.reset_index(drop=True), rows, U_COLS)
+    mark_dirty()
+    return rep
+
+
+def used_exams(bank):
+    U = bank["Usage"]
+    if U.empty:
+        return []
+    return sorted(U.loc[U["status"] == "used", "exam"].dropna().unique())
+
+
+def best_sheet(sheets, titles):
+    """Key of the sheet (dict name -> question dicts) whose titles best fit `titles`, or None."""
+    titles = [norm(t) for t in titles]
+
+    def overlap(qs):
+        pool = [norm(q["title"]) for q in qs]
+        return sum(1 for t in titles if t in pool) - 0.001 * abs(len(qs) - len(titles))
+    if not sheets:
+        return None
+    best = max(sheets, key=lambda k: overlap(sheets[k]))
+    return best if overlap(sheets[best]) > 0 else None
+
+
+def supply_wording(bank, label, wording, user):
+    """Give the questions of an already recorded exam their wording afterwards.
+    Matches by OLAT title + order. Questions without text are filled in place (usage kept);
+    if the wording already exists as another archive question, usage moves there and the
+    placeholder is removed. Questions that already have text are left alone."""
+    U = bank["Usage"]
+    rows = U[(U["exam"] == label) & (U["status"] == "used") & U["pid"].isna()].sort_values("order")
+    items = [{"title": r["olat_title"] or _title(bank, r["qid"]), "qid": r["qid"]} for _, r in rows.iterrows()]
+    rep = {"filled": 0, "merged": 0, "kept": 0, "unmatched": 0}
+    for it, wq in zip(items, _occurrence_match(items, [(q["title"], q) for q in wording])):
+        qid = it["qid"]
+        if wq is None:
+            rep["unmatched"] += 1
+            continue
+        cur = question_dict(bank, qid)
+        if clean(cur["stem"]):
+            rep["kept"] += 1
+            continue
+        dup = find_duplicate(bank, wq)
+        if dup and dup != qid:  # wording already in archive: re-point usage, drop placeholder
+            old_parts = [p for p in cur["parts"] if p["key"] != "TEXT"]
+            new_parts = [p for p in question_dict(bank, dup)["parts"] if p["key"] != "TEXT"]
+            pmap = {o["pid"]: (n["pid"], n["origin_pid"]) for o, n in zip(old_parts, new_parts)}
+            U = bank["Usage"]
+            m = U["qid"] == qid
+            U.loc[m, "qid"] = dup
+            for i in U.index[m & U["pid"].notna()]:
+                if U.at[i, "pid"] in pmap:
+                    U.at[i, "pid"], U.at[i, "origin_pid"] = pmap[U.at[i, "pid"]]
+            for name in ("Questions", "Parts"):
+                bank[name] = bank[name][bank[name]["qid"] != qid].reset_index(drop=True)
+            rep["merged"] += 1
+            continue
+        # fill in place; keep placeholder part ids (and thus their usage) in order
+        old = cur["parts"]
+        parts = [dict(p, pid=old[j]["pid"]) if j < len(old) else dict(p) for j, p in enumerate(wq["parts"])]
+        fields = {k: wq.get(k) for k in ("stem", "points", "topic", "min_len", "max_len") if clean(wq.get(k))}
+        fields["type"] = wq["type"]
+        notes = clean(cur.get("notes"))
+        fields["notes"] = "" if notes.startswith("wording missing") else notes
+        update_question(bank, qid, fields, parts, user)
+        rep["filled"] += 1
     mark_dirty()
     return rep
 

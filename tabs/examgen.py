@@ -67,8 +67,7 @@ def render(ctx):
     gen = _gen()
     ver = st.session_state.get("gen_ver", 0)
     st.subheader("Exam Generator")
-    st.caption("1 · pick questions → 2 · drag to arrange and mix → "
-               "3 · edit on this page → 4 · download. Questions are marked *planned* in the archive on download "
+    st.caption("1 · pick questions → 2 · arrange, mix and edit, then download. Questions are marked *planned* in the archive on download "
                "and become *used* once that exam's OLAT results are recorded.")
 
     # ── Exam info ─────────────────────────────────────────────────────────────
@@ -112,39 +111,50 @@ def render(ctx):
             m &= df["missing_keys"] == 0
         view = df[m].reset_index(drop=True)
 
-    st.caption("Tick questions to add them. Click a Statements cell to see all statements. "
-               "Single statements can be edited, dropped or moved after adding.")
-    sel = st.dataframe(display(view, ["title", "type", "topic", "statements", "used_in", "planned_in"], bank),
-                       hide_index=True, use_container_width=True, height=320, on_select="rerun",
-                       selection_mode="multi-row", key=f"gen_table_{ver}",
-                       column_config={"Title": st.column_config.TextColumn(width="medium"),
-                                      "Statements (click to expand)": STATEMENTS_COL,
-                                      "#": st.column_config.NumberColumn(width="small")})
-    rows = sel.selection.rows if sel and sel.selection else []
-    b1, b2, b3 = st.columns([1.4, 1.2, 2])
-    if b1.button(f"➕ Add {len(rows)} selected", disabled=not rows, key="gen_add_sel", type="primary"):
-        for r in rows:
-            gen.append(_from_archive(bank, view.loc[r, "qid"]))
+    st.caption("Tick a question to add it to the exam, untick to remove it. Click a Statements cell to see "
+               "all statements. Single statements can be edited, dropped or moved below.")
+    in_exam = {e.get("src_qid") for e in gen if e.get("src_qid")}
+    table = display(view, ["title", "type", "topic", "statements", "used_in", "planned_in"], bank)
+    table.insert(0, "In exam", view["qid"].isin(in_exam).values if len(view) else [])
+    edited = st.data_editor(table, hide_index=True, use_container_width=True, height=320,
+                            key=f"gen_table_{ver}", disabled=[c for c in table.columns if c != "In exam"],
+                            column_config={"In exam": st.column_config.CheckboxColumn(width="small"),
+                                           "Title": st.column_config.TextColumn(width="medium"),
+                                           "Statements (click to expand)": STATEMENTS_COL,
+                                           "#": st.column_config.NumberColumn(width="small")})
+    if len(view):
+        ticked = set(view.loc[edited["In exam"].values, "qid"])
+        shown = set(view["qid"])
+        add = [q for q in view["qid"] if q in ticked and q not in in_exam]
+        remove = (in_exam & shown) - ticked
+        if add or remove:
+            st.session_state["gen"] = gen = [e for e in gen if e.get("src_qid") not in remove]
+            gen.extend(_from_archive(bank, q) for q in add)
+            _bump()
+            st.rerun()
+
+    def _add_empty(t):
+        n = 4 if t == "KPRIM" else (0 if t == "ESSAY" else 2)
+        _gen().append({"uid": _uid(), "src_qid": None, "type": t, "title": "", "stem": "",
+                       "points": "2" if t == "KPRIM" else "1", "topic": "", "min_len": "", "max_len": "",
+                       "parts": [{"pid": _uid(), "text": "", "key": "", "extra": "", "origin_pid": None,
+                                  "src_qid": None} for _ in range(n)]})
         _bump()
-        st.rerun()
-    new_type = b3.selectbox("Empty question type", qb.TYPES, key="gen_new_type",
-                            format_func=lambda t: qb.TYPE_LABEL[t], label_visibility="collapsed")
-    if b2.button("➕ Empty question", key="gen_add_empty"):
-        n = 4 if new_type == "KPRIM" else (0 if new_type == "ESSAY" else 2)
-        gen.append({"uid": _uid(), "src_qid": None, "type": new_type, "title": "", "stem": "",
-                    "points": "2" if new_type == "KPRIM" else "1", "topic": "", "min_len": "", "max_len": "",
-                    "parts": [{"pid": _uid(), "text": "", "key": "", "extra": "", "origin_pid": None,
-                               "src_qid": None} for _ in range(n)]})
-        _bump()
-        st.rerun()
+
+    with st.popover("➕ Empty question"):
+        st.caption("Add a new question written from scratch:")
+        for t in qb.TYPES:
+            st.button(qb.TYPE_LABEL[t], key=f"gen_empty_{t}", on_click=_add_empty, args=(t,),
+                      use_container_width=True)
     if not gen:
         st.info("No questions in the new exam yet.")
         return
 
-    # ── 2. Arrange (drag & drop) ──────────────────────────────────────────────
-    st.markdown("#### 2 · Arrange")
+    # ── 2. Arrange & edit ─────────────────────────────────────────────────────
+    st.markdown("#### 2 · Arrange & edit")
     if HAVE_SORT:
-        st.caption("Drag questions to reorder them. Below, drag statements within or between questions.")
+        st.caption("Drag questions to reorder them. Open a question below to edit it. "
+                   "Turn on *Mix statements* to drag statements within or between questions.")
         labels = [_qlabel(e, i) for i, e in enumerate(gen, 1)]
         new = sort_items(labels, direction="vertical", key=f"sort_q_{ver}", custom_style=SORT_CSS)
         if new != labels:
@@ -153,7 +163,7 @@ def render(ctx):
             _bump()
             st.rerun()
         movable = [e for e in gen if e["type"] != "ESSAY"]
-        if movable:
+        if movable and st.toggle("Mix statements between questions", key="gen_mix"):
             pool, containers = {}, []
             for e in movable:
                 qi = gen.index(e) + 1
@@ -163,7 +173,6 @@ def render(ctx):
                     pool[lab] = p
                     items.append(lab)
                 containers.append({"header": _qlabel(e, qi), "items": items})
-            st.caption("**Mix statements**: drag within a question to reorder, or into another question to move.")
             res = sort_items(containers, multi_containers=True, direction="vertical", key=f"sort_p_{ver}",
                              custom_style=SORT_CSS)
             if res != containers:
@@ -174,8 +183,6 @@ def render(ctx):
     else:
         st.caption("Use ▲ ▼ in each question to reorder.")
 
-    # ── 3. Edit ───────────────────────────────────────────────────────────────
-    st.markdown("#### 3 · Edit")
     for i, eq in enumerate(list(gen)):
         warn = qb.validate(eq)
         head = _qlabel(eq, i + 1) + (f"  ⚠️ {'; '.join(warn)}" if warn else "  ✅")
@@ -207,8 +214,8 @@ def render(ctx):
         _bump()
         st.rerun()
 
-    # ── 4. Generate ───────────────────────────────────────────────────────────
-    st.markdown("#### 4 · Generate")
+    # ── Export ────────────────────────────────────────────────────────────────
+    st.markdown("##### Export")
     total = sum(qb.to_num(e.get("points")) or 0 for e in gen)
     n_warn = sum(1 for e in gen if qb.validate(e))
     st.write(f"**{len(gen)} questions · {total:g} points**" + (f" · ⚠️ {n_warn} with warnings" if n_warn else ""))

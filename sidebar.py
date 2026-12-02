@@ -103,11 +103,12 @@ def render():
     st.subheader("3. Load files")
     results_file = st.file_uploader("Results (OLAT export .xlsx)", type=["xlsx"])
     emails_file  = st.file_uploader("E-Mail list (.xlsx)", type=["xlsx"])
-    qfiles = st.file_uploader(
-        "Question files (optional)", type=["xlsx"], accept_multiple_files=True, key="qfiles",
-        help="OLAT import-format sheets (question wording) or an item pool. Everything is added to the "
+    qfile = st.file_uploader(
+        "Question file (optional)", type=["xlsx"], key="qfile",
+        help="OLAT import-format file (question wording) or an item pool. Its questions are added to the "
              "archive; duplicates are merged.",
     )
+    qfiles = [qfile] if qfile is not None else []
     done = st.session_state.setdefault("imported_sigs", {})
     wording_sheets = {}  # "file › sheet" -> question dicts, used to link results to wording
     for f in qfiles or []:
@@ -135,19 +136,18 @@ def render():
     label = qb.exam_label(sb_exam_name, sb_semester, sb_exam_type)
     wording, planned, matches, olat_items, olat_data = None, None, [], [], None
     if results_file is not None:
-        plans = qb.planned_exams(qb.get_bank())
-        options = (["Match by question title"] + [f"Generator exam: {p}" for p in plans]
-                   + [f"Question file: {k}" for k in wording_sheets])
-        link = st.selectbox(
-            "Where do this exam's questions come from?", options, key="link_source",
-            help="Links each OLAT result to its question in the archive (for wording, answer keys and "
-                 "usage history). Pick the exam if you built it with the Exam Generator, or the sheet of an "
-                 "uploaded question file. Otherwise questions are matched by their OLAT title.")
-        if link.startswith("Generator exam: "):
-            planned = link[len("Generator exam: "):]
-        elif link.startswith("Question file: "):
-            wording = wording_sheets[link[len("Question file: "):]]
         olat_items, olat_data = qb.students_data(results_file.getvalue())
+        link = "title"
+        best = qb.best_sheet(wording_sheets, [it["title"] for it in olat_items])
+        if best:  # question file uploaded: use the sheet whose titles fit these results best
+            wording, link = wording_sheets[best], f"file:{best}"
+            st.caption(f"Questions matched to: {best}")
+        prev = st.session_state.get("recorded")
+        was_planned = bool(prev and prev["sig"][:3] == (results_file.name, results_file.size, label)
+                           and str(prev["sig"][3]).startswith("planned:"))
+        if not wording and (was_planned or label in qb.planned_exams(qb.get_bank())):  # built with the Generator
+            planned, link = label, f"planned:{label}"
+            st.caption("Questions matched to the Exam Generator exam with this name.")
         matches = qb.match_items(qb.get_bank(), olat_items, wording, planned)
         n_linked = sum(1 for m in matches if m["q"] and qb.clean(m["q"].get("stem")))
         st.caption(f"{n_linked} of {len(olat_items)} question(s) linked to question texts.")
@@ -257,7 +257,7 @@ def render():
                 results['grade_before'] = results['grade']
 
                 # ── 6. Kulanzpunkt ────────────────────────────────────────────
-                st.subheader("6. Kulanzpunkt")
+                st.subheader("6. Kulanzpunkt (discretionary point)")
                 grade_dp = to_grade(results['student_total'] + 1)
                 results['disc_pt'] = ((results['grade'] < 4) & (grade_dp >= 4)).astype(int)
                 n_eligible = int(results['disc_pt'].sum())

@@ -64,6 +64,8 @@ h1 { font-size: 1.75rem !important; font-weight: 700 !important; letter-spacing:
 [data-testid="stSidebar"] hr { border-color: #1e293b !important; }
 [data-testid="stSidebar"] [data-testid="stFileUploader"] { background: #1e293b !important; border: 1px solid #334155 !important; border-radius: 8px !important; padding: 0.55rem 0.75rem 0.75rem !important; }
 [data-testid="stSidebar"] [data-testid="stFileUploader"] * { color: #94a3b8 !important; background: transparent !important; }
+[data-testid="stSidebar"] [data-testid="stFileUploader"] [data-testid="stWidgetLabel"],
+[data-testid="stSidebar"] [data-testid="stFileUploader"] [data-testid="stWidgetLabel"] * { color: #ffffff !important; font-weight: 700 !important; }
 [data-testid="stSidebar"] [data-testid="stFileUploaderDropzone"] { background: #1e293b !important; border: 1px dashed #334155 !important; }
 [data-testid="stSidebar"] .stNumberInput button { background: #334155 !important; color: #e2e8f0 !important; border: 1px solid #475569 !important; }
 [data-testid="stSidebar"] .stNumberInput button:hover { background: #475569 !important; }

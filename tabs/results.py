@@ -60,8 +60,14 @@ def render(ctx):
 
             kp = results[results["disc_pt"] == 1].copy()
             awarded = bool(ctx.award_kp)
-            st.write(f"**{len(kp)} student(s) eligible for Kulanzpunkt (discretionary point)"
-                     + (" (awarded):**" if awarded else " (not awarded yet):**"))
+            cls, status = ("kp-ok", "Awarded") if awarded else ("kp-no", "Not awarded yet")
+            st.markdown(
+                '<style>div[data-testid="stMarkdownContainer"] span.kp-ok { color:#16a34a !important; }'
+                'div[data-testid="stMarkdownContainer"] span.kp-no { color:#dc2626 !important; }</style>'
+                f'<div style="display:flex;justify-content:space-between;align-items:baseline;">'
+                f'<span style="font-weight:700;">Kulanzpunkt Eligibility · {len(kp)} student(s)</span>'
+                f'<span class="{cls}" style="font-weight:700;">{status}</span></div>',
+                unsafe_allow_html=True)
             if len(kp):
                 kp_tbl = pd.DataFrame({
                     "Vorname": kp["Vorname"], "Nachname": kp["Nachname"],
@@ -83,32 +89,28 @@ def item_analysis_view(ctx):
                "**Discrimination** = correlation of the question/statement with the rest of the exam "
                "(total score without that question). Low or negative values mean strong students did not do "
                "better on it than weak students, so check the item. "
-               "Statement keys come from the linked question; if none is linked they are inferred from the scores.")
-    c1, c2 = st.columns([1, 3])
-    level = c1.radio("Show", ["Questions + statements", "Questions only"], key="ia_level", horizontal=False)
-    only_flagged = c2.checkbox("Only items with discrimination < 0.2", key="ia_flag")
-    df = ia if level.startswith("Questions +") else ia[ia["level"] == "question"]
+               "Statement answer keys come from the question texts; without them they are inferred from the scores.")
+    only_flagged = st.checkbox("Only items with discrimination < 0.2", key="ia_flag")
+    df = ia
     if only_flagged:
         df = df[df["r_it"].fillna(1) < 0.2]
     tbl = pd.DataFrame({
         "#": df["no"], "Section": df["section"],
-        "Question / statement": [(f"<b>{_e(t)}</b>" if lv == "question" else f"&nbsp;&nbsp;&nbsp;↳ {_e(t)}")
+        "Item": [(f"<b>{_e(t)}</b>" if lv == "question" else f"&nbsp;&nbsp;&nbsp;↳ {_e(t)}")
                                  for t, lv in zip(df["item"], df["level"])],
-        "Type": df["type"], "Key": df["key"], "n": df["n"],
+        "Type": df["type"], "n": df["n"],
         "Avg points": df["mean"], "Max": df["max"],
-        "Difficulty": df["p"], "Discrimination": df["r_it"], "Linked via": df["linked"],
+        "Difficulty": df["p"], "Discrimination": df["r_it"],
     })
 
     def style(col, v):
-        if col == "Key":
-            return "white-space:nowrap;"
         if col == "Discrimination" and v is not None and not pd.isna(v):
             return ("background:#fecaca;" if v < 0.1 else "background:#fef3c7;" if v < 0.2
                     else "background:#d1fae5;")
         if col == "Difficulty" and v is not None and not pd.isna(v):
             return "background:#fef3c7;" if (v < 0.2 or v > 0.95) else ""
         return ""
-    html_table(tbl, html_cols=("Question / statement",), cell_style=style, max_height=700)
+    html_table(tbl, html_cols=("Item",), cell_style=style, max_height=700)
     st.caption("Colours: discrimination 🟥 < 0.1 · 🟨 < 0.2 · 🟩 ≥ 0.2; difficulty 🟨 very hard (< 0.2) or very easy (> 0.95).")
 
 
