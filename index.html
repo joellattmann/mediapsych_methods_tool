@@ -11,25 +11,27 @@
   <div id="root"></div>
   <script type="module">
     import { mount } from "https://cdn.jsdelivr.net/npm/@stlite/browser@1.13.0/build/stlite.js";
+    const STAMP = Date.now();  // always fetch the current files, never a cached copy
+    const V = (u) => `${u}?v=${STAMP}`;
     mount(
       {
         requirements: ["pandas", "numpy", "matplotlib", "openpyxl", "python-docx", "streamlit-sortables"],
         entrypoint: "tool.py",
         files: {
-          "tool.py": { url: "./tool.py" },
-          "core.py": { url: "./core.py" },
-          "qbank.py": { url: "./qbank.py" },
-          "templates/olat_word_template.docx": { url: "./templates/olat_word_template.docx" },
-          "sidebar.py": { url: "./sidebar.py" },
-          "styles.py": { url: "./styles.py" },
-          "tabs/__init__.py": { url: "./tabs/__init__.py" },
-          "tabs/results.py": { url: "./tabs/results.py" },
-          "tabs/students.py": { url: "./tabs/students.py" },
-          "tabs/automail.py": { url: "./tabs/automail.py" },
-          "tabs/archive.py": { url: "./tabs/archive.py" },
-          "tabs/examgen.py": { url: "./tabs/examgen.py" },
-          "images/dept_logo.png": { url: "./images/dept_logo.png" },
-          "images/uzh_logo.png": { url: "./images/uzh_logo.png" },
+          "tool.py": { url: V("./tool.py") },
+          "core.py": { url: V("./core.py") },
+          "qbank.py": { url: V("./qbank.py") },
+          "templates/olat_word_template.docx": { url: V("./templates/olat_word_template.docx") },
+          "sidebar.py": { url: V("./sidebar.py") },
+          "styles.py": { url: V("./styles.py") },
+          "tabs/__init__.py": { url: V("./tabs/__init__.py") },
+          "tabs/results.py": { url: V("./tabs/results.py") },
+          "tabs/students.py": { url: V("./tabs/students.py") },
+          "tabs/automail.py": { url: V("./tabs/automail.py") },
+          "tabs/archive.py": { url: V("./tabs/archive.py") },
+          "tabs/examgen.py": { url: V("./tabs/examgen.py") },
+          "images/dept_logo.png": { url: V("./images/dept_logo.png") },
+          "images/uzh_logo.png": { url: V("./images/uzh_logo.png") },
         },
         streamlitConfig: {
           "theme.base": "light",
