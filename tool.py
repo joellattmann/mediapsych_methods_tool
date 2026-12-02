@@ -17,7 +17,7 @@ from tabs import results, students, automail, archive, examgen
 styles.inject_css()
 
 tab_results, tab_students, tab_automail_tb, tab_archive, tab_examgen = st.tabs([
-    "Overall Exam Results", "Student Results", "Automail & Thunderbird", "Exam & Item Archive", "Exam Generator"
+    "Overall Exam Results", "Student Results", "Automail & Thunderbird", "Item & Exam Archive", "Exam Generator"
 ])
 
 with st.sidebar:

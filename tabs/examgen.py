@@ -126,8 +126,6 @@ def render(ctx):
     gen = _gen()
     ver = st.session_state.get("gen_ver", 0)
     st.subheader("Exam Generator")
-    st.caption("1 · pick questions → 2 · arrange, mix and edit, then download. Questions are marked *planned* in the archive on download "
-               "and become *used* once that exam's OLAT results are recorded.")
 
     # ── Exam info ─────────────────────────────────────────────────────────────
     c1, c2, c3 = st.columns([3, 1, 1])
@@ -140,7 +138,7 @@ def render(ctx):
     label = qb.exam_label(name, sem, etype)
 
     # ── 1. Pick ───────────────────────────────────────────────────────────────
-    st.markdown("#### 1 · Pick")
+    st.markdown("#### Step 1: Pick Questions")
     Q = bank["Questions"]
     if Q.empty:
         st.info("Archive is empty. Load an archive or question files in the sidebar first, "
@@ -154,7 +152,17 @@ def render(ctx):
     count_label(len(view), len(Q) if not Q.empty else None)
     in_exam = {e.get("src_qid") for e in gen if e.get("src_qid")}
     for q in table_clicks("gen_tbl"):  # a click toggles the question in / out of the exam
-        if q in in_exam:
+        if q == "*all*":  # header tick box: add all shown questions, or remove them if all are in
+            shown = list(view["qid"])
+            if shown and all(x in in_exam for x in shown):
+                st.session_state["gen"] = gen = [e for e in gen if e.get("src_qid") not in set(shown)]
+                in_exam.difference_update(shown)
+            else:
+                for x in shown:
+                    if x not in in_exam:
+                        gen.append(_from_archive(bank, x))
+                        in_exam.add(x)
+        elif q in in_exam:
             st.session_state["gen"] = gen = [e for e in gen if e.get("src_qid") != q]
             in_exam.discard(q)
         elif q in set(Q["qid"]):
@@ -182,7 +190,7 @@ def render(ctx):
 
     # ── 2. Arrange & edit ─────────────────────────────────────────────────────
     h_l, h_r = st.columns([5, 1], vertical_alignment="center")
-    h_l.markdown("#### 2 · Arrange & edit")
+    h_l.markdown("#### Step 2: Arrange & Edit")
     if h_r.button("Clear exam", key="gen_clear", use_container_width=True):
         st.session_state["gen"] = []
         _reset_table()

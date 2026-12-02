@@ -43,39 +43,58 @@ def key_symbol(qtype, key):
     return "?" if c is None else ("✅" if c else "❌")
 
 
+def _text_height(text, chars=100):
+    """Rough text-area height (px) that shows the whole statement without scrolling."""
+    import math
+    lines = max(1, sum(math.ceil(max(len(l), 1) / chars) for l in str(text).split("\n")))
+    return max(68, 26 * lines + 18)
+
+
+def _choice_editor(qtype, parts, key, src_type=None):
+    """KPrim / SC / MC statements as wrapping text fields with a 'Correct' tick box each."""
+    src = src_type if src_type in CHOICE else qtype  # read ticks with the type the keys were written for
+    parts = [p for p in parts if p.get("key") != "TEXT"]
+    fixed = qtype == "KPRIM" and len(parts) == 4
+    new_ids = st.session_state.setdefault(f"{key}_new", [])
+    removed = st.session_state.setdefault(f"{key}_rm", set())
+    rows = [(p.get("pid") or f"i{i}", p) for i, p in enumerate(parts)] + [(n, {}) for n in new_ids]
+    rows = [(rid, p) for rid, p in rows if rid not in removed]
+    label = "Statement" if qtype == "KPRIM" else "Option"
+    with st.container(border=True, key=f"{key}_stmts"):
+        h1, h2, h3 = st.columns([12, 1.4, 0.6])
+        h1.markdown(f"<span style='font-size:0.85rem;color:#6b7280;'>{label}</span>", unsafe_allow_html=True)
+        h2.markdown("<span style='font-size:0.85rem;color:#6b7280;'>Correct</span>", unsafe_allow_html=True)
+        out = []
+        for rid, p in rows:
+            c1, c2, c3 = st.columns([12, 1.4, 0.6], vertical_alignment="center")
+            tkey, ckey = f"{key}_t_{rid}", f"{key}_c_{rid}"
+            text = c1.text_area(label, p.get("text", ""), key=tkey, label_visibility="collapsed",
+                                height=_text_height(st.session_state.get(tkey, p.get("text", ""))))
+            orig = _is_correct(src, p.get("key")) if p else None
+            touched = f"{key}_ct_{rid}"
+            ticked = c2.checkbox("Correct", value=bool(orig), key=ckey, label_visibility="collapsed",
+                                 on_change=lambda t=touched: st.session_state.update({t: True}))
+            corr = None if (orig is None and not st.session_state.get(touched)) else bool(ticked)
+            if not fixed and c3.button("✕", key=f"{key}_x_{rid}", help="Remove this row"):
+                removed.add(rid)
+                st.rerun()
+            if not text.strip() and not p.get("pid"):
+                continue  # empty new row
+            old = (p.get("key") or "") if src == qtype else ""
+            out.append({"text": text, "key": _key_from(qtype, corr, old), "extra": "", "pid": p.get("pid") or ""})
+        if not fixed and st.button("➕ Add " + label.lower(), key=f"{key}_add"):
+            new_ids.append(f"n{len(new_ids)}_{qb.new_id('r')}")
+            st.rerun()
+    return out
+
+
 def parts_editor(qtype, parts, key, src_type=None):
     """Editable statements table. Returns list of part dicts."""
     if qtype == "ESSAY":
         st.caption("Essay questions have no statements.")
         return []
     if qtype in CHOICE:
-        src = src_type if src_type in CHOICE else qtype  # read ticks with the type the keys were written for
-        parts = [p for p in parts if p.get("key") != "TEXT"]
-        df = pd.DataFrame([{"text": p.get("text", ""), "correct": _is_correct(src, p.get("key")),
-                            "key": p.get("key", ""), "pid": p.get("pid", "")} for p in parts],
-                          columns=["text", "correct", "key", "pid"])
-        df["correct"] = df["correct"].astype("boolean")
-        cfg = {"text": st.column_config.TextColumn("Statement" if qtype == "KPRIM" else "Option", width="large"),
-               "correct": st.column_config.CheckboxColumn("Correct", width=80,
-                                                          help="Ticked = correct / true. Empty = not known yet."),
-               "key": None, "pid": None}
-        fixed = qtype == "KPRIM" and len(df) == 4
-        out = st.data_editor(df, column_config=cfg, num_rows="fixed" if fixed else "dynamic", hide_index=True,
-                             use_container_width=True, key=key)
-        if not fixed:
-            st.caption("Add an option in the empty last row. To delete one, tick the box at the left of its "
-                       "row and click 🗑 at the top right of the table.")
-        rows = []
-        for r in out.to_dict("records"):
-            text = "" if r["text"] is None or (isinstance(r["text"], float) and pd.isna(r["text"])) else str(r["text"])
-            if not text.strip() and not r.get("pid"):
-                continue  # untouched new row
-            corr = r["correct"]
-            corr = None if corr is None or corr is pd.NA or (isinstance(corr, float) and pd.isna(corr)) else bool(corr)
-            old = (r.get("key") or "") if src == qtype else ""
-            rows.append({"text": text, "key": _key_from(qtype, corr, old), "extra": "",
-                         "pid": r.get("pid") or ""})
-        return rows
+        return _choice_editor(qtype, parts, key, src_type)
     df = pd.DataFrame([{"text": p.get("text", ""), "key": p.get("key", ""), "extra": p.get("extra", ""),
                         "pid": p.get("pid", "")} for p in parts], columns=["text", "key", "extra", "pid"])
     cfg = {
@@ -199,16 +218,27 @@ _CLICK_JS = r"""
   if (window.__clickTbl) return; window.__clickTbl = true;
   const doc = document; window.__clk = {};
   doc.addEventListener("click", e => {
-    const tr = e.target.closest && e.target.closest("tr[data-rowid]"); if (!tr) return;
+    const tr = e.target.closest && e.target.closest("tr[data-rowid], tr.hdr"); if (!tr) return;
     const tbl = tr.closest("table[data-tbl]"); if (!tbl) return;
     if (String(window.getSelection ? window.getSelection() : "").length) return;  // let people select text
-    const key = tbl.dataset.tbl;
+    const key = tbl.dataset.tbl, onCk = !!e.target.closest(".ckcell");
+    let tok;
+    if (tr.classList.contains("hdr")) {               // header tick box: select / deselect all rows shown
+      if (!onCk) return;
+      const cks = [...tbl.querySelectorAll("tbody .ck")], all = cks.length && cks.every(c => c.classList.contains("on"));
+      cks.forEach(c => c.classList.toggle("on", !all)); tr.querySelector(".ck").classList.toggle("on", !all);
+      tok = "*all*";
+    } else if (tbl.dataset.mode === "toggle" || onCk) {
+      const c = tr.querySelector(".ck"); if (c) c.classList.toggle("on");
+      tok = (tbl.dataset.mode === "toggle" ? "" : "ck:") + tr.dataset.rowid;
+    } else {
+      tbl.querySelectorAll("tr.sel").forEach(r => r.classList.remove("sel")); tr.classList.add("sel");
+      tok = tr.dataset.rowid;
+    }
     const inp = doc.querySelector('div[class*="st-key-' + key + '_clickwrap"] input'); if (!inp) return;
     const log = (window.__clk[key] = window.__clk[key] || []);   // every click, so quick clicks are never lost
-    log.push(tr.dataset.rowid + "~" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6));
+    log.push(tok + "~" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6));
     if (log.length > 40) log.splice(0, log.length - 40);
-    if (tbl.dataset.mode === "toggle") { const c = tr.querySelector(".ck"); if (c) c.classList.toggle("on"); }
-    else { tbl.querySelectorAll("tr.sel").forEach(r => r.classList.remove("sel")); tr.classList.add("sel"); }
     const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set;
     inp.focus(); setter.call(inp, log.join(","));
     inp.dispatchEvent(new Event("input", { bubbles: true }));
@@ -230,23 +260,28 @@ def table_clicks(key):
     return out
 
 
-def click_table(df, ids, key, selected=(), mode="select", max_height=460):
-    """Read-only HTML table; clicking a row reports its id via table_clicks(key).
-    mode="select": highlights the selected row; mode="toggle": first column is a tick box."""
+def click_table(df, ids, key, selected=(), mode="select", max_height=460, checked=None):
+    """Read-only HTML table; clicks are reported via table_clicks(key).
+    mode="select": a row click selects it (highlighted); tick boxes (checked = set of ids) report "ck:<id>".
+    mode="toggle": a row click toggles its tick box. The header tick box reports "*all*"."""
     import html as _h
     import json
     import streamlit.components.v1 as components
     sel = set(selected)
+    checked = set(sel if mode == "toggle" else (checked or ()))
+    boxes = mode == "toggle" or checked is not None
     cols = list(df.columns)
     W = {"Question text": "min-width:340px;", "Statements": "width:230px;max-width:230px;",
          "Title": "min-width:220px;", "Used in": "min-width:150px;", "Planned in": "min-width:150px;"}
-    head = ("<th style='width:2.2rem;'></th>" if mode == "toggle" else "") + "".join(
+    all_on = bool(ids) and all(i in checked for i in ids)
+    head = (f"<th class='ckcell' style='width:2.2rem;'><span class='ck{' on' if all_on else ''}'></span></th>"
+            if boxes else "") + "".join(
         f"<th style='{W.get(c, '')}'>{_h.escape(c)}</th>" for c in cols)
     body = []
     for rid, (_, r) in zip(ids, df.iterrows()):
         tds = []
-        if mode == "toggle":
-            tds.append(f"<td><span class='ck{' on' if rid in sel else ''}'></span></td>")
+        if boxes:
+            tds.append(f"<td class='ckcell'><span class='ck{' on' if rid in checked else ''}'></span></td>")
         for c in cols:
             v = r[c]
             if c == "Statements":
@@ -260,7 +295,7 @@ def click_table(df, ids, key, selected=(), mode="select", max_height=460):
         body.append(f"<tr data-rowid='{_h.escape(str(rid), quote=True)}'{cls}>{''.join(tds)}</tr>")
     st.markdown(
         f"""<div class="ctbl" style="max-height:{max_height}px;"><table data-tbl="{key}" data-mode="{mode}">
-<thead><tr>{head}</tr></thead><tbody>{''.join(body)}</tbody></table></div>""", unsafe_allow_html=True)
+<thead><tr class="hdr">{head}</tr></thead><tbody>{''.join(body)}</tbody></table></div>""", unsafe_allow_html=True)
     with st.container(key=f"{key}_clickwrap"):
         st.text_input("click", key=f"{key}_click", label_visibility="collapsed")
     components.html("<script>(function(){const w=window.parent;if(w.__clickTbl)return;"
@@ -281,7 +316,7 @@ def search_box(key, label="Search", note=None):
     left, right = st.columns([2, 1], vertical_alignment="center")
     if note:
         left.caption(note)
-    return right.text_input(label, key=key, placeholder="🔍 Search title, text, statements, exam…",
+    return right.text_input(label, key=key, placeholder="🔍 Search",
                             label_visibility="collapsed").strip().lower()
 
 
@@ -423,15 +458,38 @@ def item_archive(ctx):
         return
 
     df = overview_table(bank)
-    term = search_box("arc_search", note="Select a row to edit it. Changes are saved in the browser only: the round download button "
+    term = search_box("arc_search", note="Click a row to edit it, tick rows to delete several at once. Changes are saved in the browser only: the round download button "
                        "(bottom right) turns blue when there are new changes. After editing, download the archive file.")
     view = filter_row(apply_search(df, bank, term), "arc").reset_index(drop=True)
     count_label(len(view), len(df))
     cols = ["qtext", "type", "points", "used_in", "title", "planned_in", "edited_by", "edited_at", "created_by", "source"]
+    checked = st.session_state.setdefault("arc_checked", set())
+    shown = list(view["qid"])
     for clicked in table_clicks("arc_tbl"):
-        st.session_state["arc_selected"] = clicked
-    click_table(display(view, cols, bank), list(view["qid"]), "arc_tbl",
-                selected=[st.session_state.get("arc_selected")])
+        if clicked == "*all*":  # header tick box: all shown rows on, or all off
+            if all(q in checked for q in shown):
+                checked.difference_update(shown)
+            else:
+                checked.update(shown)
+        elif clicked.startswith("ck:"):
+            checked.symmetric_difference_update({clicked[3:]})
+        else:
+            st.session_state["arc_selected"] = clicked
+    checked.intersection_update(set(Q["qid"]))
+    click_table(display(view, cols, bank), shown, "arc_tbl",
+                selected=[st.session_state.get("arc_selected")], checked=checked)
+    if checked:
+        b1, b2, _ = st.columns([1.3, 1, 3])
+        if b1.button(f"🗑️ Delete selected ({len(checked)})", key="arc_bulk_del",
+                     help="Moves the ticked questions to the bin (restorable)."):
+            for q in list(checked):
+                qb.delete_question(bank, q, user)
+            checked.clear()
+            st.session_state.pop("arc_selected", None)
+            st.rerun()
+        if b2.button("Clear selection", key="arc_bulk_clear"):
+            checked.clear()
+            st.rerun()
     qid = st.session_state.get("arc_selected")
     if qid and qid in set(Q["qid"]):
         edit_section(bank, qid, user)

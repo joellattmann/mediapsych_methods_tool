@@ -172,6 +172,7 @@ div[class*="_clickwrap"] { display: none !important; }
   padding: 0.45rem 0.7rem; border-bottom: 1.5px solid #e2e8f0; white-space: nowrap; }
 .ctbl td { padding: 0.45rem 0.7rem; border-bottom: 1px solid #f1f5f9; vertical-align: top; color: #111827; }
 .ctbl tbody tr { cursor: pointer; }
+.ctbl th.ckcell { cursor: pointer; }
 .ctbl tbody tr:hover td { background: #f8fafc; }
 .ctbl tbody tr.sel td { background: #eff6ff; }
 .ctbl .stmt { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: #4b5563; font-size: 0.8rem;
