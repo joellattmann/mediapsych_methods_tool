@@ -67,6 +67,12 @@ section[data-testid="stSidebar"] > div:first-child { background: transparent !im
 [data-testid="stSidebar"] [data-testid="stFileUploader"] [data-testid="stWidgetLabel"] * { color: #111827 !important; font-weight: 700 !important; }
 [data-testid="stSidebar"] [data-testid="stFileUploaderDropzone"] { background: #ffffff !important; border: 1px dashed #d1d5db !important; }
 [data-testid="stSidebar"] [data-testid="stFileUploaderDropzone"] button { background: #f3f4f6 !important; border: 1px solid #d1d5db !important; }
+/* upload boxes: no size/type hint (stated once under Setup), icon-only full-width button */
+[data-testid="stFileUploaderDropzoneInstructions"] { display: none !important; }
+[data-testid="stFileUploaderDropzone"] { padding: 0.5rem !important; }
+[data-testid="stFileUploaderDropzone"] > span { width: 100% !important; display: block !important; }
+[data-testid="stFileUploaderDropzone"] > span > button { width: 100% !important; justify-content: center !important; }
+[data-testid="stFileUploaderDropzone"] > span > button [data-testid="stMarkdownContainer"] { display: none !important; }
 [data-testid="stSidebar"] .stNumberInput button { background: #e5e7eb !important; color: #111827 !important; border: 1px solid #d1d5db !important; }
 [data-testid="stSidebar"] .stNumberInput button:hover { background: #d1d5db !important; }
 [data-testid="stSidebar"] .stAlert, [data-testid="stSidebar"] [data-testid="stAlert"] > div { background: #f3f4f6 !important; border: 1px solid #d1d5db !important; font-size: 0.8rem !important; }
@@ -84,7 +90,10 @@ div[class*="_ptsbox_warn"] input { border: 2px solid #dc2626 !important; backgro
 div[class*="_ptsbox_warn"] span.pts-warn { color: #dc2626 !important; font-size: 0.72rem; font-weight: 600; }
 
 /* ── Tabs ────────────────────────────────────────────────────────────────── */
-[data-testid="stTabs"] [role="tablist"] { gap: 1.75rem; border-bottom: 2px solid #e2e8f0; }
+[data-testid="stTabs"] [role="tablist"] { gap: 1.75rem; border-bottom: none !important; justify-content: center !important; }
+[data-testid="stTabs"] [role="tablist"]::after { display: none !important; }
+[data-testid="stTabs"] .react-aria-SelectionIndicator, [data-testid="stTabs"] [data-baseweb="tab-highlight"],
+[data-testid="stTabs"] [data-baseweb="tab-border"] { display: none !important; }
 [data-testid="stTabs"] [role="tab"] { padding: 0.5rem 0.1rem !important; }
 [data-testid="stTabs"] button[role="tab"] { font-size: 0.82rem !important; font-weight: 500 !important; color: #64748b !important; background: transparent !important; border: none !important; border-radius: 6px 6px 0 0 !important; padding: 0.45rem 0.9rem !important; transition: all 0.15s; }
 [data-testid="stTabs"] button[role="tab"]:hover { color: #0f172a !important; background: #f1f5f9 !important; }

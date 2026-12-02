@@ -15,7 +15,7 @@
     const V = (u) => `${u}?v=${STAMP}`;
     mount(
       {
-        requirements: ["pandas", "numpy", "matplotlib", "openpyxl", "python-docx", "streamlit-sortables"],
+        requirements: ["pandas", "numpy", "matplotlib", "openpyxl", "python-docx", "streamlit-sortables", "plotly"],
         entrypoint: "tool.py",
         files: {
           "tool.py": { url: V("./tool.py") },

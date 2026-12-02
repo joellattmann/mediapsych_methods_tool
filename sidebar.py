@@ -22,7 +22,7 @@ def render():
     # ── Logo row: dept left, UZH right ──────────────────────────────────────
     # dept logo artwork fills ~71% of its canvas, the UZH seal ~97% of its height:
     # 60px here makes both circles ~43px wide; negative margins keep the row height at 44px
-    dept_html = f'<img src="data:image/png;base64,{_dept_b64}" style="height:60px;margin:-8px 0 -8px -9px;">' if _dept_b64 else ''
+    dept_html = f'<img src="data:image/png;base64,{_dept_b64}" style="height:68px;margin:-12px 0 -12px -10px;">' if _dept_b64 else ''
     uzh_html  = f'<img src="data:image/png;base64,{_uzh_b64}"  style="height:44px;">' if _uzh_b64  else ''
     st.markdown(
         f'<div style="display:flex;justify-content:space-between;align-items:center;padding:0.5rem 0 0.8rem 0;">' +
@@ -30,13 +30,14 @@ def render():
         unsafe_allow_html=True,
     )
     st.header("Setup")
+    st.caption("All files as .xlsx, max. 200 MB each.")
 
     # ── 1. Archive ────────────────────────────────────────────────────────────
     st.subheader("1. Archive")
     archive_dir_input = ""  # no filesystem: the archive lives in this browser tab
     bank = qb.get_bank()
     archive_upload = st.file_uploader(
-        "Link archive (archive.xlsx, optional)", type=["xlsx"], key="archive_upload",
+        "Link archive (optional)", type=["xlsx"], key="archive_upload",
         help="Upload your saved archive. Leave empty to start a new one. Old-format archives are converted.",
     )
     if archive_upload is not None:
@@ -61,21 +62,19 @@ def render():
         placeholder="e.g. Digital Technology Use & Well-being",
         key="sb_exam_name",
     )
-    sb_semester = st.text_input(
-        "Semester",
-        placeholder="e.g. fs26 or hs24",
-        key="sb_semester",
-    )
+    c_sem, c_type = st.columns([1, 1.15], vertical_alignment="bottom")
+    sb_semester = c_sem.text_input("Semester", placeholder="e.g. fs26", key="sb_semester")
+    sb_exam_type = c_type.radio("Exam type", ["Main", "Repeat"], horizontal=True, key="sb_exam_type",
+                                label_visibility="collapsed")
     if sb_semester.strip() and not validate_semester(sb_semester):
         st.warning("Must be hs/fs + 2-digit year, e.g. fs26.")
-    sb_exam_type = st.radio("Exam type", ["Main", "Repeat"], horizontal=True, key="sb_exam_type")
 
     st.divider()
 
     # ── 3. Load files ─────────────────────────────────────────────────────────
     st.subheader("3. Load files")
-    results_file = st.file_uploader("Results (OLAT export .xlsx)", type=["xlsx"])
-    emails_file  = st.file_uploader("E-Mail list (.xlsx)", type=["xlsx"])
+    results_file = st.file_uploader("Results (OLAT export)", type=["xlsx"])
+    emails_file  = st.file_uploader("E-Mail list", type=["xlsx"])
     qfile = st.file_uploader(
         "Question file (optional)", type=["xlsx"], key="qfile",
         help="OLAT import-format file (question wording) or an item pool. Its questions are added to the "

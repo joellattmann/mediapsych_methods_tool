@@ -10,7 +10,7 @@ from datetime import datetime
 
 from core import *
 
-_msg = "Upload both files in the sidebar to use this tab."
+_msg = "Upload the OLAT results export and the email list in the sidebar to use this tab."
 
 
 def render(ctx):
