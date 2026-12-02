@@ -35,7 +35,7 @@ def render(ctx):
         for col in results_export.columns:
             if col not in skip_cols:
                 results_export[col] = results_export[col].apply(fmt)
-        de = st.session_state.get("tb_lang", "English") == "Deutsch"
+        de = st.session_state.get("tb_lang", "Deutsch") == "Deutsch"
         yes, no = ("Ja", "Nein") if de else ("Yes", "No")
         results_export['disc_pt'] = results_export['disc_pt'].apply(lambda x: yes if x == '1' else no)
 
@@ -132,7 +132,7 @@ def render(ctx):
 
         h_l, h_m, h_r = st.columns([4, 1, 1], vertical_alignment="center")
         h_l.markdown("#### Email text")
-        h_m.selectbox("Language", ["English", "Deutsch"], key="tb_lang", label_visibility="collapsed")
+        h_m.selectbox("Language", ["Deutsch", "English"], key="tb_lang", label_visibility="collapsed")
         h_r.button("Regenerate", key="tb_reset", use_container_width=True,
                    help="Discard your edits and rebuild the text from the sidebar settings.",
                    on_click=lambda: st.session_state.update(tb_text=generated))
