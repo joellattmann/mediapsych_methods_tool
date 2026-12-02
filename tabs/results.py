@@ -118,7 +118,7 @@ def item_analysis_view(ctx):
         "Item": [(f"<b>{_e(t)}</b>" if lv == "question" else f"&nbsp;&nbsp;&nbsp;↳ {_e(t)}")
                                  for t, lv in zip(df["item"], df["level"])],
         "n": df["n"],
-        "Avg points": df["mean"], "Max": df["max"],
+        "Ø": df["mean"], "Max": df["max"],
         "Difficulty": df["p"], "Discrimination": df["r_it"],
     })
 
@@ -130,7 +130,7 @@ def item_analysis_view(ctx):
             return "background:#fef3c7;" if (v < 0.2 or v > 0.95) else ""
         return ""
     html_table(tbl, html_cols=("Item",), cell_style=style, max_height=700,
-               merge_by="#", merge_cols=("#", "Section", "Type"))
+               merge_by="#", merge_cols=("#", "Section", "Type"), widths={"Ø": "3.5rem", "n": "3rem", "Max": "3.5rem"})
     st.caption("Colours: discrimination 🟥 < 0.1 · 🟨 < 0.2 · 🟩 ≥ 0.2; difficulty 🟨 very hard (< 0.2) or very easy (> 0.95).")
 
 

@@ -108,6 +108,7 @@ def render():
     label = qb.exam_label(sb_exam_name, sb_semester, sb_exam_type)
     wording, planned, matches, olat_items, olat_data = None, None, [], [], None
     is_added = False
+    add_pending = False  # the Add-exam button is showing (it saves everything, so no separate save button)
     if results_file is not None:
         olat_items, olat_data = qb.students_data(results_file.getvalue())
         link = "title"
@@ -162,6 +163,7 @@ def render():
                     qb.bump_rev()
                     st.session_state["archive_dirty"] = False
 
+                add_pending = True
                 st.download_button("📚 Add exam to archive & download", data=pv["xlsx"], file_name="archive.xlsx",
                                    type="primary", on_click=_commit, use_container_width=True, key="add_exam",
                                    mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
@@ -179,21 +181,22 @@ def render():
             nq = len(b["Questions"])
             st.caption(f"{nq} question(s) · {len(b['Parts'])} statement(s) · {len(b['Bin_Questions'])} in bin"
                        if nq else "Archive is empty (new archive).")
-            if dirty:  # only needed for changes made after adding the exam (Archive tab, Generator, uploads)
+            if dirty and not add_pending:  # changes made after adding the exam (Archive tab, Generator, uploads)
                 st.download_button("💾 Save changes to archive.xlsx", data=qb.cached_xlsx(),
                                    file_name="archive.xlsx", type="primary", key="save_archive_sb",
                                    mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                                    on_click=lambda: st.session_state.update(archive_dirty=False),
                                    use_container_width=True)
-            elif nq:
+            elif nq and not dirty:
                 st.caption("✅ Archive saved.")
         # warn before closing the tab with unsaved changes
         components.html(
             "<script>try{window.parent.onbeforeunload=%s;}catch(e){}</script>"
             % ("function(e){e.preventDefault();e.returnValue='';return '';}" if dirty else "null"),
             height=0)
-    st.caption("The archive lives in this browser tab only. A save button appears here whenever there are "
-               "unsaved changes.")
+    if not add_pending:
+        st.caption("The archive lives in this browser tab only. A save button appears here whenever there are "
+                   "unsaved changes.")
     st.text_input("Your name (optional)", key="editor_name", placeholder="e.g. Max Mustermann",
                   help="Stored with every archive change (created_by / edited_by). Empty = unknown.")
 
