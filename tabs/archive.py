@@ -1,4 +1,5 @@
 """Exam Archive tab: browse, edit, delete (to bin), restore, add questions manually."""
+import html
 import pandas as pd
 import streamlit as st
 
@@ -284,6 +285,28 @@ def search_box(key, label="Search", note=None):
                             label_visibility="collapsed").strip().lower()
 
 
+def filter_row(df, key):
+    """Type / exam filters above a question table. Returns the filtered df."""
+    Q = qb.get_bank()["Questions"]  # options from the whole archive, so a search never drops a chosen filter
+    if Q.empty:
+        return df
+    exams = sorted({e.strip() for v in Q["used_in"].fillna("").astype(str) for e in v.split(";") if e.strip()})
+    types = [t for t in qb.TYPES if t in set(Q["type"])]
+    c1, c2 = st.columns(2)
+    ft = c1.multiselect("Type", types, key=f"{key}_ftype", format_func=lambda t: qb.TYPE_LABEL.get(t, t),
+                        placeholder="All types", label_visibility="collapsed")
+    fe = c2.multiselect("Used in", exams + ["(not used yet)"], key=f"{key}_fexam",
+                        placeholder="All exams (used in)", label_visibility="collapsed")
+    if ft:
+        df = df[df["type"].isin(ft)]
+    if fe:
+        used = df["used_in"].fillna("").astype(str).map(lambda v: {e.strip() for e in v.split(";") if e.strip()})
+        want = set(fe) - {"(not used yet)"}
+        keep = used.map(lambda u: bool(u & want) or ("(not used yet)" in fe and not u))
+        df = df[keep]
+    return df
+
+
 def apply_search(df, bank, term):
     """Rows whose title, question text, statements, type or exams contain the search term."""
     if not term or df.empty:
@@ -402,7 +425,7 @@ def item_archive(ctx):
     df = overview_table(bank)
     term = search_box("arc_search", note="Select a row to edit it. Changes are saved in the browser only: the round download button "
                        "(bottom right) turns blue when there are new changes. After editing, download the archive file.")
-    view = apply_search(df, bank, term).reset_index(drop=True)
+    view = filter_row(apply_search(df, bank, term), "arc").reset_index(drop=True)
     count_label(len(view), len(df))
     cols = ["qtext", "type", "points", "used_in", "title", "planned_in", "edited_by", "edited_at", "created_by", "source"]
     for clicked in table_clicks("arc_tbl"):
@@ -430,7 +453,13 @@ def _changed(q, fields, parts):
 def edit_section(bank, qid, user):
     q = qb.question_dict(bank, qid)
     h_l, h_r = st.columns([6, 1], vertical_alignment="center")
-    h_l.markdown(f"#### Edit: {q['title'] or '(untitled)'}")
+    U = bank["Usage"]
+    qu = U[(U["qid"] == qid) & (U["pid"].isna() | (U["pid"].astype(str) == ""))] if not U.empty else U
+    exams = "; ".join(dict.fromkeys(qu.loc[qu["status"] == "used", "exam"].dropna().astype(str))) if not qu.empty else ""
+    plan = "; ".join(dict.fromkeys(qu.loc[qu["status"] == "planned", "exam"].dropna().astype(str))) if not qu.empty else ""
+    where = exams or (f"planned for {plan}" if plan else "not used in an exam yet")
+    h_l.markdown(f"#### Edit: {q['title'] or '(untitled)'} · <span style='color:#6b7280;font-weight:600;'>"
+                 f"{html.escape(where)}</span>", unsafe_allow_html=True)
     if h_r.button("🗑️ Delete", key=f"del_{qid}", help="Moves the question to the bin (restorable).",
                   use_container_width=True):
         qb.delete_question(bank, qid, user)

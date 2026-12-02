@@ -181,12 +181,8 @@ def render():
             nq = len(b["Questions"])
             st.caption(f"{nq} question(s) · {len(b['Parts'])} statement(s) · {len(b['Bin_Questions'])} in bin"
                        if nq else "Archive is empty (new archive).")
-            if dirty and not add_pending:  # changes made after adding the exam (Archive tab, Generator, uploads)
-                st.download_button("💾 Save changes to archive.xlsx", data=qb.cached_xlsx(),
-                                   file_name="archive.xlsx", type="primary", key="save_archive_sb",
-                                   mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-                                   on_click=lambda: st.session_state.update(archive_dirty=False),
-                                   use_container_width=True)
+            if dirty and not add_pending:  # later edits are saved with the round button (bottom right)
+                st.caption("🔵 Unsaved changes: download with the round button at the bottom right.")
             elif nq and not dirty:
                 st.caption("✅ Archive saved.")
         # warn before closing the tab with unsaved changes
@@ -195,8 +191,8 @@ def render():
             % ("function(e){e.preventDefault();e.returnValue='';return '';}" if dirty else "null"),
             height=0)
     if not add_pending:
-        st.caption("The archive lives in this browser tab only. A save button appears here whenever there are "
-                   "unsaved changes.")
+        st.caption("The archive lives in this browser tab only. Save changes with the round download button "
+                   "at the bottom right (blue = unsaved changes).")
     st.text_input("Your name (optional)", key="editor_name", placeholder="e.g. Max Mustermann",
                   help="Stored with every archive change (created_by / edited_by). Empty = unknown.")
 

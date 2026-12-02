@@ -9,7 +9,7 @@ import streamlit as st
 
 import qbank as qb
 from core import validate_semester
-from tabs.archive import question_form, overview_table, display, table_clicks, click_table, search_box, apply_search, count_label
+from tabs.archive import question_form, overview_table, display, table_clicks, click_table, filter_row, search_box, apply_search, count_label
 
 try:
     from streamlit_sortables import sort_items
@@ -149,7 +149,7 @@ def render(ctx):
     else:
         df = overview_table(bank)
         term = search_box("gen_search", note="Click a question to add it to the exam, click again to remove it.")
-        view = apply_search(df, bank, term).reset_index(drop=True)
+        view = filter_row(apply_search(df, bank, term), "gen").reset_index(drop=True)
 
     count_label(len(view), len(Q) if not Q.empty else None)
     in_exam = {e.get("src_qid") for e in gen if e.get("src_qid")}
