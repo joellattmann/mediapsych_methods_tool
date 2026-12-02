@@ -66,7 +66,9 @@ section[data-testid="stSidebar"] > div:first-child { background: transparent !im
 [data-testid="stSidebar"] [data-testid="stFileUploader"] [data-testid="stWidgetLabel"],
 [data-testid="stSidebar"] [data-testid="stFileUploader"] [data-testid="stWidgetLabel"] * { color: #111827 !important; font-weight: 700 !important; }
 [data-testid="stSidebar"] [data-testid="stFileUploaderDropzone"] { background: #ffffff !important; border: 1px dashed #d1d5db !important; }
-[data-testid="stSidebar"] [data-testid="stFileUploaderDropzone"] button { background: #f3f4f6 !important; border: 1px solid #d1d5db !important; }
+[data-testid="stSidebar"] [data-testid="stFileUploaderDropzone"] button { background: transparent !important; border: none !important; box-shadow: none !important; }
+[data-testid="stFileUploaderDropzone"] > span > button { background: transparent !important; border: none !important; box-shadow: none !important; }
+[data-testid="stFileUploaderDropzone"] > span > button [data-testid="stIconMaterial"] { color: #6b7280 !important; font-size: 1.35rem !important; }
 /* upload boxes: no size/type hint (stated once under Setup), icon-only full-width button */
 [data-testid="stFileUploaderDropzoneInstructions"] { display: none !important; }
 [data-testid="stFileUploaderDropzone"] { padding: 0.5rem !important; }

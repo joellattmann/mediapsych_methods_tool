@@ -30,7 +30,7 @@ def render():
         unsafe_allow_html=True,
     )
     st.header("Setup")
-    st.caption("All files as .xlsx, max. 200 MB each.")
+    st.caption("Provide all files as .xlsx, max. 200 MB each.")
 
     # ── 1. Archive ────────────────────────────────────────────────────────────
     st.subheader("1. Archive")
