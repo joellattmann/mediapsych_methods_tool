@@ -53,7 +53,7 @@ def _qlabel(eq, i):
 
 def _plabel(p, qi, j, qtype="KPRIM"):
     from tabs.archive import key_symbol
-    sym = p["key"] if p["key"] == "TEXT" or qtype == "FIB" else key_symbol(qtype, p["key"])
+    sym = p["key"] if p["key"] == "TEXT" or qtype in qb.GAP_TYPES else key_symbol(qtype, p["key"])
     t = re.sub(r"\s+", " ", p["text"])
     return f"{qi}{'ABCDEFGHIJKLMNOPQRSTUVWXYZ'[j % 26]}{j // 26 or ''}  {sym}  {t[:90]}{'…' if len(t) > 90 else ''}"
 
@@ -201,7 +201,7 @@ def render(ctx):
                 "gen_tbl", selected=in_exam, mode="toggle", max_height=420)
 
     def _add_empty(t):
-        n = 4 if t == "KPRIM" else (0 if t == "ESSAY" else 2)
+        n = 4 if t == "KPRIM" else (0 if t == "ESSAY" or t in qb.GAP_TYPES else 2)
         _gen().append({"uid": _uid(), "src_qid": None, "type": t, "title": "", "stem": "",
                        "points": "2" if t == "KPRIM" else "1", "topic": "", "min_len": "", "max_len": "",
                        "parts": [{"pid": _uid(), "text": "", "key": "", "extra": "", "origin_pid": None,
@@ -242,7 +242,7 @@ def render(ctx):
                                   help="Shows the statements as drag-and-drop lists to move them within or "
                                        "between questions.")
     if mix:
-        movable = [e for e in gen if e["type"] != "ESSAY"]
+        movable = [e for e in gen if e["type"] != "ESSAY" and e["type"] not in qb.GAP_TYPES]
         if movable:
             pool, containers = {}, []
             for e in movable:

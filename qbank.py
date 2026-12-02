@@ -26,12 +26,15 @@ import numpy as np
 import pandas as pd
 import streamlit as st
 
-TYPES = ["KPRIM", "SC", "MC", "ESSAY", "FIB"]
+TYPES = ["KPRIM", "SC", "MC", "ESSAY", "FIB", "INLINE"]
 TYPE_LABEL = {"KPRIM": "Kprim", "SC": "Single Choice", "MC": "Multiple Choice",
-              "ESSAY": "Freitext", "FIB": "Lückentext"}
+              "ESSAY": "Freitext", "FIB": "Lückentext", "INLINE": "Lückentext (Dropdown)"}
+GAP_TYPES = ("FIB", "INLINE")  # text with gaps: TEXT parts + gap parts (FIB: answers; INLINE: options, extra = correct)
+OLAT_TYPE_NAME = {"INLINE": "Inlinechoice"}  # type name in the OLAT import file (others: the code itself)
 # OLAT "Zusaetzliche Informationen" type names -> internal type
 OLAT_TYPE = {"kprim": "KPRIM", "single choice": "SC", "sc": "SC", "multiple choice": "MC", "mc": "MC",
-             "freitext": "ESSAY", "essay": "ESSAY", "lückentext": "FIB", "fib": "FIB"}
+             "freitext": "ESSAY", "essay": "ESSAY", "lückentext": "FIB", "fib": "FIB",
+             "inlinechoice": "INLINE", "inline choice": "INLINE", "lückentext (dropdown)": "INLINE"}
 
 Q_COLS = ["qid", "type", "title", "stem", "points", "topic", "min_len", "max_len",
           "source", "legacy_id", "derived_from", "notes",
@@ -239,9 +242,19 @@ def question_dict(bank, qid):
     return q
 
 
+def join_text(chunks):
+    """Join text pieces with spaces, but no space before punctuation ('{gap}.' not '{gap} .')."""
+    out = ""
+    for c in (clean(x) for x in chunks):
+        if not c:
+            continue
+        out += c if (not out or c[0] in ".,;:!?)»\u201c\"'") else " " + c
+    return out
+
+
 def signature(qtype, stem, parts):
     return (qtype, norm(stem), tuple(norm(p.get("text")) for p in parts if clean(p.get("key")) != "TEXT"
-                                     or qtype == "FIB"))
+                                     or qtype in GAP_TYPES))
 
 
 def has_text(q):
@@ -414,7 +427,8 @@ def parse_import_rows(rows, topic=""):
         if kl in ("type", "typ"):
             close()
             t = clean(r[1]).upper()
-            t = {"KPRIM": "KPRIM", "SC": "SC", "MC": "MC", "ESSAY": "ESSAY", "FIB": "FIB"}.get(t, t)
+            t = {"KPRIM": "KPRIM", "SC": "SC", "MC": "MC", "ESSAY": "ESSAY", "FIB": "FIB",
+                 "INLINECHOICE": "INLINE", "INLINE": "INLINE"}.get(t, t)
             cur = {"type": t, "title": "", "stem": "", "points": "", "topic": topic, "parts": []}
             if t not in TYPES:
                 skipped[t] = skipped.get(t, 0) + 1
@@ -426,7 +440,7 @@ def parse_import_rows(rows, topic=""):
             continue
         if kl in _IGNORED_KW or not k and not clean(r[1]):
             continue
-        if cur["type"] == "FIB":
+        if cur["type"] in GAP_TYPES:
             if kl == "text":
                 cur["parts"].append({"text": clean(r[1]), "key": "TEXT", "extra": ""})
             elif to_num(k) is not None:
@@ -1042,17 +1056,22 @@ def export_olat_xlsx(exam_questions):
     """Department OLAT import format (Typ / Title / Question / Points / answer lines)."""
     rows = []
     for q in exam_questions:
-        rows += [["Typ", q["type"]], ["Title", q["title"]], ["Question", q["stem"]],
+        gap = q["type"] in GAP_TYPES
+        rows += [["Typ", OLAT_TYPE_NAME.get(q["type"], q["type"])], ["Title", q["title"]],
+                 ["Question", (q["stem"] + " ") if gap and clean(q["stem"]) else q["stem"]],
                  ["Points", clean(q.get("points")) or "1"]]
         if q["type"] == "ESSAY":
             if clean(q.get("min_len")):
                 rows.append(["Min", clean(q["min_len"])])
             if clean(q.get("max_len")):
                 rows.append(["Max", clean(q["max_len"])])
-        elif q["type"] == "FIB":
+        elif gap:  # OLAT joins the pieces without spaces, so the text pieces carry their own
             for p in q["parts"]:
-                if p["key"] == "TEXT":
-                    rows.append(["Text", p["text"]])
+                if p["key"] == "TEXT":  # no space before punctuation that directly follows a gap
+                    t_ = p["text"]
+                    rows.append(["Text", (t_ if t_[:1] in ".,;:!?)»" else " " + t_) + " "])
+                elif q["type"] == "INLINE":
+                    rows.append([p["key"] or "1", p["text"], p.get("extra", "")])  # options ; correct option
                 else:
                     rows.append([p["key"] or "1", p["text"], p.get("extra", "")])
         else:
@@ -1082,6 +1101,8 @@ HINTS = {
                 "• Fachausdrücke aus mehreren Wörtern, z. B. «regression model» oder «well-being» "
                 "(mit oder ohne Bindestrich).\n\n"
                 "Bei Bedarf darf ein Wörterbuch verwendet werden."),
+        "INLINE": ("Lückentexte mit Auswahl", "Wählen Sie in jeder Lücke die zutreffende Antwort aus. "
+                                              "Bei Bedarf darf ein Wörterbuch verwendet werden."),
         "ESSAY": ("Essay-Fragen",
                   "Pro Frage lässt sich jeder der vier Teilpunkte in einem Satz beantworten. Es sind keine "
                   "150 Wörter erforderlich, um die volle Punktzahl zu erreichen. Seien Sie konzise!\n\n"
@@ -1099,6 +1120,8 @@ HINTS = {
                 "• Technical terms consisting of multiple words, e.g., \"regression model\" or \"well-being\" "
                 "(with or without a hyphen).\n\n"
                 "If needed, you may consult a dictionary."),
+        "INLINE": ("Gap Questions with Dropdown", "Select the correct answer in each gap. "
+                                                  "If needed, you may consult a dictionary."),
         "ESSAY": ("Essay Questions",
                   "Each of the four sub-points per essay question can be answered in one sentence. 150 words are "
                   "not required to achieve full marks. Be concise!\n\n"
@@ -1184,16 +1207,25 @@ def export_docx(exam_title, exam_questions, solutions=False, hints=None, lang="d
                     pPr.append(ind)
         qh = add(P["qhead"])
         set_runs(qh, [q["title"], " ", f"({TYPE_LABEL[t]}) - {clean(q.get('points')) or '1'}"])
-        if t == "FIB":
-            segs = []
+        if t in GAP_TYPES:
+            segs = [clean(q.get("stem"))] if clean(q.get("stem")) else []
+            n_gap = 0
             for p in q["parts"]:
-                segs.append(p["text"] if p["key"] == "TEXT" else "__________")
-            para(P["stem"], q["stem"]) if clean(q.get("stem")) else None
-            para(P["stem"], " ".join(segs))
+                if p["key"] == "TEXT":
+                    segs.append(p["text"])
+                else:
+                    n_gap += 1
+                    lab = f"({n_gap})" if sum(1 for x in q["parts"] if x["key"] != "TEXT") > 1 else ""
+                    if t == "INLINE":
+                        segs.append(f"{lab}[ " + " / ".join(o.strip() for o in p["text"].split(";") if o.strip()) + " ]")
+                    else:
+                        segs.append(f"{lab}__________")
+            para(P["stem"], join_text(segs))
             if solutions:
-                for p in q["parts"]:
-                    if p["key"] != "TEXT":
-                        para(P["fib_ans"], p["text"].replace(";", ", "))
+                gaps_ = [p for p in q["parts"] if p["key"] != "TEXT"]
+                for i, p in enumerate(gaps_, 1):
+                    sol = clean(p.get("extra")) if t == "INLINE" else p["text"].replace(";", ", ")
+                    para(P["fib_ans"], (f"({i}) " if len(gaps_) > 1 else "") + sol)
             add(P["blank"])
         elif t == "ESSAY":
             para(P["stem"], q["stem"])
@@ -1249,7 +1281,7 @@ def validate(q):
     w, t, parts = [], q["type"], [p for p in q["parts"] if p.get("key") != "TEXT"]
     if not clean(q.get("title")):
         w.append("no title")
-    if not clean(q.get("stem")) and t != "FIB":
+    if not clean(q.get("stem")) and t not in GAP_TYPES:
         w.append("no question text")
     if t == "KPRIM":
         if len(parts) != 4:
@@ -1261,8 +1293,23 @@ def validate(q):
             w.append("SC needs exactly one correct option")
     if t == "MC" and not any(to_num(p["key"]) and to_num(p["key"]) > 0 for p in parts):
         w.append("MC needs at least one correct option")
-    if t == "FIB" and not parts:
+    if t in GAP_TYPES and not parts:
         w.append("no gaps")
+    if t in GAP_TYPES and not any(p["key"] == "TEXT" for p in q["parts"]) and not clean(q.get("stem")):
+        w.append("no question text")
+    if t in GAP_TYPES and len(parts) > 1:
+        tot = sum(to_num(p["key"]) or 0 for p in parts)
+        if to_num(q.get("points")) != tot:
+            w.append(f"gap points add up to {tot:g}, question points are {clean(q.get('points')) or '–'}")
+    if t == "FIB" and any(not clean(p["text"]) for p in parts):
+        w.append("a gap has no accepted answer")
+    if t == "INLINE":
+        for i, p in enumerate(parts, 1):
+            opts = [o.strip() for o in p["text"].split(";") if o.strip()]
+            if len(opts) < 2:
+                w.append(f"gap {i} needs at least 2 options")
+            elif clean(p.get("extra")) not in opts:
+                w.append(f"gap {i} has no correct option")
     return w
 
 

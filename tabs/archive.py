@@ -1,5 +1,6 @@
 """Exam Archive tab: browse, edit, delete (to bin), restore, add questions manually."""
 import html
+import re
 import pandas as pd
 import streamlit as st
 
@@ -133,51 +134,112 @@ def question_form(q, key, new=False):
         if type_changed:
             st.markdown('<span class="pts-warn">Type changed: check points</span>', unsafe_allow_html=True)
     parts_in = q.get("parts", []) or []
-    # short-answer Lückentext (one text, then gaps): edit the text as question text, the gaps as answers
-    simple_fib = qtype == "FIB" and all(p.get("key") != "TEXT" for p in parts_in[1:]) and \
-        (not parts_in or parts_in[0].get("key") == "TEXT" or q.get("type") != "FIB")
-    if simple_fib:
-        lead = qb.clean(parts_in[0]["text"]) if parts_in and parts_in[0].get("key") == "TEXT" else ""
-        stem_default = " ".join(x for x in (qb.clean(q.get("stem")), lead) if x)
-        gaps = [p for p in parts_in if p.get("key") != "TEXT"] if q.get("type") == "FIB" else []
+    gap_q = qtype in qb.GAP_TYPES
+    if gap_q:  # Lückentext: one text with {gap} markers, one row per gap below
+        old_gap = q.get("type") in qb.GAP_TYPES
+        stem_default = _gap_text(q.get("stem"), parts_in if old_gap else [])
+        old_gaps = [p for p in parts_in if p.get("key") != "TEXT"] if q.get("type") == qtype else []
+        help_ = "Mark each gap with {gap}. Without a marker there is one gap at the end of the text."
     else:
         stem_default = qb.clean(q.get("stem"))
-    stem = st.text_area("Question text", stem_default, key=f"{key}_stem", height=90)
+        if q.get("type") in qb.GAP_TYPES:  # switched away from a Lückentext: keep its text, drop the markers
+            stem_default = _gap_text(q.get("stem"), [p for p in parts_in if p.get("key") == "TEXT"])
+        help_ = None
+    stem = st.text_area("Question text", stem_default, key=f"{key}_stem", help=help_,
+                        height=_text_height(st.session_state.get(f"{key}_stem", stem_default), 120))
     fields = {"title": title, "type": qtype, "topic": topic, "points": points, "stem": stem}
     if qtype == "ESSAY":
         e1, e2 = st.columns(2)
         fields["min_len"] = e1.text_input("Min words", qb.clean(q.get("min_len")), key=f"{key}_min")
         fields["max_len"] = e2.text_input("Max words", qb.clean(q.get("max_len")), key=f"{key}_max")
-    if simple_fib:
-        parts = [{"text": stem, "key": "TEXT", "extra": ""}] + gap_editor(gaps, key=f"{key}_gaps")
-        fields["stem"] = ""  # OLAT keeps a Lückentext's text in its text element, not in the question field
+    if gap_q:
+        segs = re.split(r"\{\s*gap\s*\}", stem, flags=re.I)
+        if len(segs) == 1:
+            segs.append("")  # no marker: one gap at the end
+        n = len(segs) - 1
+        gaps = (old_gaps + [{"key": "1", "extra": "30" if qtype == "FIB" else ""} for _ in range(n)])[:n]
+        gap_rows = gap_editor(gaps, key=f"{key}_gaps", q_points=points, kind=qtype)
+        parts = []
+        for i, seg in enumerate(segs):
+            if seg.strip():
+                parts.append({"text": seg.strip(), "key": "TEXT", "extra": "", "pid": ""})
+            if i < n:
+                parts.append(gap_rows[i])
+        # keep the ids of unchanged text segments
+        old_texts = [p for p in parts_in if p.get("key") == "TEXT"]
+        for p_new in parts:
+            if p_new["key"] == "TEXT":
+                m = next((p for p in old_texts if qb.clean(p.get("text")) == p_new["text"]), None)
+                if m:
+                    p_new["pid"] = m.get("pid", "")
+                    old_texts.remove(m)
+        fields["stem"] = ""  # OLAT keeps a Lückentext's text in its text elements, not in the question field
     else:
         parts = parts_editor(qtype, parts_in, key=f"{key}_parts", src_type=q.get("type"))
     return fields, parts
 
 
-def gap_editor(gaps, key):
-    """Accepted answers of a short-answer Lückentext (one row per gap)."""
-    gaps = gaps or [{"text": "", "key": "1", "extra": "30", "pid": ""}]
+def _gap_text(stem, parts):
+    """Question text with {gap} markers, built from the stored text segments and gaps.
+    A single gap at the very end is shown without marker (that is the default)."""
+    chunks = [qb.clean(stem)] if qb.clean(stem) else []
+    for p in parts:
+        chunks.append(qb.clean(p.get("text")) if p.get("key") == "TEXT" else "{gap}")
+    gaps = [i for i, c in enumerate(chunks) if c == "{gap}"]
+    if len(gaps) == 1 and gaps[0] == len(chunks) - 1:
+        chunks = chunks[:-1]
+    return qb.join_text(chunks)
+
+
+def gap_editor(gaps, key, q_points="", kind="FIB"):
+    """One row per gap. kind FIB: accepted answers (;-separated) + gap length; kind INLINE: dropdown options
+    (;-separated) + the correct one. With a single gap its points are the question's points."""
+    single = len(gaps) == 1
     hdr = "<span style='font-size:0.9rem;font-weight:700;'>{}</span>"
     rows = []
     with st.container(border=True, key=f"{key}_gapbox"):
-        h1, h2, h3 = st.columns([8, 1.3, 1.3])
-        h1.markdown(hdr.format("Accepted answers (separate with ;)"), unsafe_allow_html=True)
-        h2.markdown(hdr.format("Points"), unsafe_allow_html=True)
-        h3.markdown(hdr.format("Gap length"), unsafe_allow_html=True)
+        if kind == "INLINE":
+            cols_w = [6, 3] + ([] if single else [1.3])
+            heads = ["Options (separate with ;)", "Correct option"] + ([] if single else ["Points"])
+        else:
+            cols_w = [8] + ([] if single else [1.3]) + [1.3]
+            heads = ["Accepted answers (separate with ;)"] + ([] if single else ["Points"]) + ["Gap length"]
+        if not gaps:
+            st.caption("No gap yet: add {gap} to the question text.")
         for i, g in enumerate(gaps):
-            c1, c2, c3 = st.columns([8, 1.3, 1.3], vertical_alignment="top")
+            if not single:
+                st.markdown(hdr.format(f"Gap {i + 1}"), unsafe_allow_html=True)
+            if i == 0 or not single:
+                hs = st.columns(cols_w)
+                for h, t in zip(hs, heads):
+                    h.markdown(f"<span style='font-size:0.85rem;color:#6b7280;'>{t}</span>", unsafe_allow_html=True)
+            cs = st.columns(cols_w, vertical_alignment="top")
             akey = f"{key}_a{i}"
             ans0 = qb.clean(g.get("text")).replace(";", "; ")
-            ans = c1.text_area("Accepted answers", ans0, key=akey, label_visibility="collapsed",
-                               height=_text_height(st.session_state.get(akey, ans0)))
-            pts = c2.text_input("Points", qb.clean(g.get("key")) or "1", key=f"{key}_p{i}",
-                                label_visibility="collapsed")
-            ln = c3.text_input("Gap length", qb.clean(g.get("extra")), key=f"{key}_l{i}",
-                               label_visibility="collapsed")
-            rows.append({"text": ";".join(a.strip() for a in ans.split(";") if a.strip()),
-                         "key": qb.clean(pts) or "1", "extra": qb.clean(ln), "pid": g.get("pid") or ""})
+            ans = cs[0].text_area("Answers", ans0, key=akey, label_visibility="collapsed",
+                                  height=_text_height(st.session_state.get(akey, ans0), 90 if kind == "INLINE" else 100))
+            items = [a.strip() for a in ans.split(";") if a.strip()]
+            pcol = None if single else (cs[2] if kind == "INLINE" else cs[1])
+            if single:
+                pts = qb.clean(q_points) or qb.clean(g.get("key")) or "1"
+            else:
+                pts = pcol.text_input("Points", qb.clean(g.get("key")) or "1", key=f"{key}_p{i}",
+                                      label_visibility="collapsed")
+            if kind == "INLINE":
+                cur = qb.clean(g.get("extra"))
+                opts = items or [""]
+                extra = cs[1].selectbox("Correct option", opts, index=opts.index(cur) if cur in opts else 0,
+                                        key=f"{key}_c{i}_{abs(hash(tuple(opts))) % 10**8}", label_visibility="collapsed")
+            else:
+                extra = cs[-1].text_input("Gap length", qb.clean(g.get("extra")), key=f"{key}_l{i}",
+                                          label_visibility="collapsed")
+            rows.append({"text": ";".join(items), "key": qb.clean(pts) or "1", "extra": qb.clean(extra),
+                         "pid": g.get("pid") or ""})
+        if len(gaps) > 1:
+            total = sum(qb.to_num(r["key"]) or 0 for r in rows)
+            st.caption(f"Gap points add up to {total:g}"
+                       + ("" if qb.to_num(q_points) == total else f" (question points: {qb.clean(q_points) or '–'})")
+                       + ".")
     return rows
 
 
@@ -280,7 +342,9 @@ def click_table(df, ids, key, selected=(), mode="select", max_height=460, checke
     boxes = mode == "toggle" or checked is not None
     cols = list(df.columns)
     W = {"Question text": "min-width:340px;", "Statements": "width:230px;max-width:230px;",
-         "Title": "min-width:220px;", "Used in": "min-width:150px;", "Planned in": "min-width:150px;"}
+         "Title": "min-width:220px;", "Used in": "min-width:150px;", "Planned in": "min-width:150px;",
+         "Exam": "min-width:320px;", "Date": "white-space:nowrap;", "Saved at": "white-space:nowrap;",
+         "Cutoffs (min. % per grade)": "min-width:240px;"}
     all_on = bool(ids) and all(i in checked for i in ids)
     hbox = f"<span class='ck{' on' if all_on else ''}'></span>" if mode == "toggle" else ""  # select-all only when multi
     head = (f"<th class='ckcell' style='width:2.2rem;'>{hbox}</th>" if boxes else "") + "".join(
@@ -392,7 +456,7 @@ def exam_archive(ctx):
     from tabs import results as results_tab, students as students_tab
     bank = qb.get_bank()
     E = bank.get("Exams", pd.DataFrame(columns=qb.E_COLS))
-    st.caption("Every exam graded with this tool is stored here with its full results (incl. student names). "
+    st.caption("Every exam graded with this tool is stored here with its full results. "
                "Select an exam to reopen its analysis.")
     if E.empty:
         st.info("No graded exams in the archive yet. Grade an exam (sidebar) and it appears here.")
