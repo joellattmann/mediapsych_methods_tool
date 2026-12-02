@@ -165,6 +165,8 @@ hr { border-color: #e2e8f0 !important; margin: 1rem 0 !important; }
 
 /* ── Multiselect tags ────────────────────────────────────────────────────── */
 [data-testid="stMultiSelect"] [data-baseweb="tag"] { background: #eff6ff !important; color: #1d4ed8 !important; border-radius: 5px !important; font-size: 0.78rem !important; }
+/* statement editor: compact ✕ to remove a row */
+div[class*="_stmts"] div[class*="_x_"] button { padding: 0.3rem 0 !important; min-width: 2rem !important; width: 100% !important; }
 /* statement editor: tick box centred under "Correct" */
 div[class*="_stmts"] div[data-testid="stElementContainer"]:has(div[data-testid="stCheckbox"]) {
   display: flex !important; justify-content: center !important; width: 100% !important; }

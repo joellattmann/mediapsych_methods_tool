@@ -26,15 +26,15 @@ import numpy as np
 import pandas as pd
 import streamlit as st
 
-TYPES = ["KPRIM", "SC", "MC", "ESSAY", "FIB", "INLINE"]
+TYPES = ["KPRIM", "SC", "MC", "ESSAY", "FIB"]
 TYPE_LABEL = {"KPRIM": "Kprim", "SC": "Single Choice", "MC": "Multiple Choice",
               "ESSAY": "Freitext", "FIB": "Lückentext", "INLINE": "Lückentext (Dropdown)"}
-GAP_TYPES = ("FIB", "INLINE")  # text with gaps: TEXT parts + gap parts (FIB: answers; INLINE: options, extra = correct)
+GAP_TYPES = ("FIB",)  # text with gaps: TEXT parts + gap parts (FIB: answers; INLINE: options, extra = correct)
 OLAT_TYPE_NAME = {"INLINE": "Inlinechoice"}  # type name in the OLAT import file (others: the code itself)
 # OLAT "Zusaetzliche Informationen" type names -> internal type
 OLAT_TYPE = {"kprim": "KPRIM", "single choice": "SC", "sc": "SC", "multiple choice": "MC", "mc": "MC",
              "freitext": "ESSAY", "essay": "ESSAY", "lückentext": "FIB", "fib": "FIB",
-             "inlinechoice": "INLINE", "inline choice": "INLINE", "lückentext (dropdown)": "INLINE"}
+             }
 
 Q_COLS = ["qid", "type", "title", "stem", "points", "topic", "min_len", "max_len",
           "source", "legacy_id", "derived_from", "notes",
@@ -427,8 +427,7 @@ def parse_import_rows(rows, topic=""):
         if kl in ("type", "typ"):
             close()
             t = clean(r[1]).upper()
-            t = {"KPRIM": "KPRIM", "SC": "SC", "MC": "MC", "ESSAY": "ESSAY", "FIB": "FIB",
-                 "INLINECHOICE": "INLINE", "INLINE": "INLINE"}.get(t, t)
+            t = {"KPRIM": "KPRIM", "SC": "SC", "MC": "MC", "ESSAY": "ESSAY", "FIB": "FIB"}.get(t, t)
             cur = {"type": t, "title": "", "stem": "", "points": "", "topic": topic, "parts": []}
             if t not in TYPES:
                 skipped[t] = skipped.get(t, 0) + 1

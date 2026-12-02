@@ -62,13 +62,13 @@ def _choice_editor(qtype, parts, key, src_type=None):
     rows = [(rid, p) for rid, p in rows if rid not in removed]
     label = "Statement" if qtype == "KPRIM" else "Option"
     with st.container(border=True, key=f"{key}_stmts"):
-        h1, h2, h3 = st.columns([12, 1.4, 0.6])
+        h1, h2, h3 = st.columns([12, 1.4, 0.8])
         h1.markdown(f"<span style='font-size:0.9rem;font-weight:700;'>{label}</span>", unsafe_allow_html=True)
         h2.markdown("<div style='text-align:center;font-size:0.9rem;font-weight:700;'>Correct</div>",
                     unsafe_allow_html=True)
         out = []
         for rid, p in rows:
-            c1, c2, c3 = st.columns([12, 1.4, 0.6], vertical_alignment="center")
+            c1, c2, c3 = st.columns([12, 1.4, 0.8], vertical_alignment="center")
             tkey, ckey = f"{key}_t_{rid}", f"{key}_c_{rid}"
             text = c1.text_area(label, p.get("text", ""), key=tkey, label_visibility="collapsed",
                                 height=_text_height(st.session_state.get(tkey, p.get("text", ""))))
