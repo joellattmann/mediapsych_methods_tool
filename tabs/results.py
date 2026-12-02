@@ -66,12 +66,10 @@ def render(ctx):
                              zeroline=False, rangemode="tozero", range=[0, top * 1.08], fixedrange=True,
                              tickfont=dict(color="#666666"))
             st.plotly_chart(fig, use_container_width=True, config={
-                "displaylogo": False,
+                "displaylogo": False, "displayModeBar": True,
                 "modeBarButtonsToRemove": ["zoom2d", "pan2d", "select2d", "lasso2d", "zoomIn2d", "zoomOut2d",
                                            "autoScale2d", "resetScale2d"],
                 "toImageButtonOptions": {"format": "png", "filename": "grade_distribution", "scale": 3}})
-            st.caption("Hover a bar for details. Use the 📷 camera icon at the top right of the chart to download it "
-                       "as an image.")
             names = results.rename(columns={"student_total": "Points", "percent_round": "Percent", "grade": "Grade"})
             failing = names[names["Grade"] < 4].sort_values(["Grade", "Points"], ascending=[False, False])
             st.write(f"**{len(failing)} student(s) currently failing:**")
@@ -105,7 +103,9 @@ def item_analysis_view(ctx):
         return
     ia = qb.item_analysis(ctx.olat_items, ctx.olat_data, ctx.matches)
     st.caption("**Difficulty** = share of points achieved (questions) or share answered correctly (statements). "
-               "**Discrimination** = correlation of the question/statement with the rest of the exam "
+               "KPrim statements earn no points of their own (the question is scored as a whole), so they have "
+               "no average points.")
+    st.caption("**Discrimination** = correlation of the question/statement with the rest of the exam "
                "(total score without that question). Low or negative values mean strong students did not do "
                "better on it than weak students, so check the item. "
                "Statement answer keys come from the question texts; without them they are inferred from the scores.")
@@ -114,10 +114,10 @@ def item_analysis_view(ctx):
     if only_flagged:
         df = df[df["r_it"].fillna(1) < 0.2]
     tbl = pd.DataFrame({
-        "#": df["no"], "Section": df["section"],
+        "#": df["no"], "Section": df["section"], "Type": df["no"].map(ia[ia["level"] == "question"].set_index("no")["type"]),
         "Item": [(f"<b>{_e(t)}</b>" if lv == "question" else f"&nbsp;&nbsp;&nbsp;↳ {_e(t)}")
                                  for t, lv in zip(df["item"], df["level"])],
-        "Type": df["type"], "n": df["n"],
+        "n": df["n"],
         "Avg points": df["mean"], "Max": df["max"],
         "Difficulty": df["p"], "Discrimination": df["r_it"],
     })
@@ -129,7 +129,8 @@ def item_analysis_view(ctx):
         if col == "Difficulty" and v is not None and not pd.isna(v):
             return "background:#fef3c7;" if (v < 0.2 or v > 0.95) else ""
         return ""
-    html_table(tbl, html_cols=("Item",), cell_style=style, max_height=700)
+    html_table(tbl, html_cols=("Item",), cell_style=style, max_height=700,
+               merge_by="#", merge_cols=("#", "Section", "Type"))
     st.caption("Colours: discrimination 🟥 < 0.1 · 🟨 < 0.2 · 🟩 ≥ 0.2; difficulty 🟨 very hard (< 0.2) or very easy (> 0.95).")
 
 

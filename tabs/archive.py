@@ -93,11 +93,11 @@ def parts_editor(qtype, parts, key, src_type=None):
 
 def question_form(q, key, new=False):
     """Fields + statements editor. Returns (fields, parts)."""
-    c1, c2, c3, c4 = st.columns([3, 1.2, 1.2, 0.8])
+    c1, c2, c4 = st.columns([3.6, 1.4, 0.9])
     title = c1.text_input("Title (as shown in OLAT)", q.get("title", ""), key=f"{key}_title")
     qtype = c2.selectbox("Type", qb.TYPES, index=qb.TYPES.index(q["type"]) if q.get("type") in qb.TYPES else 0,
                          key=f"{key}_type", format_func=lambda t: qb.TYPE_LABEL[t])
-    topic = c3.text_input("Topic / lecture", qb.clean(q.get("topic")), key=f"{key}_topic")
+    topic = qb.clean(q.get("topic"))  # kept in the archive, not shown
     type_changed = bool(q.get("type")) and qtype != q.get("type")
     with c4.container(key=f"{key}_ptsbox{'_warn' if type_changed else ''}"):
         points = st.text_input("Points", qb.clean(q.get("points")), key=f"{key}_points",
@@ -180,6 +180,35 @@ def display(df, cols, bank=None):
     return out.rename(columns=LABELS)
 
 
+def count_label(n, total=None):
+    """Small right-aligned 'n questions' line above a table's right corner."""
+    word = "question" if n == 1 else "questions"
+    txt = f"{n} of {total} {word}" if total is not None and total != n else f"{n} {word}"
+    st.markdown(f'<div style="text-align:right;font-size:0.8rem;color:#6b7280;margin-bottom:0.1rem;">{txt}</div>',
+                unsafe_allow_html=True)
+
+
+def search_box(key, label="Search", note=None):
+    """Search field at the top right above a table (optional note on the left)."""
+    left, right = st.columns([2, 1], vertical_alignment="center")
+    if note:
+        left.caption(note)
+    return right.text_input(label, key=key, placeholder="🔍 Search title, text, statements, exam…",
+                            label_visibility="collapsed").strip().lower()
+
+
+def apply_search(df, bank, term):
+    """Rows whose title, question text, statements, type or exams contain the search term."""
+    if not term or df.empty:
+        return df
+    P = bank["Parts"]
+    texts = P.groupby("qid")["text"].apply(lambda t: " ".join(map(str, t))) if not P.empty else pd.Series(dtype=str)
+    hay = (df["title"].astype(str) + " " + df["stem"].astype(str) + " " + df["qid"].map(texts).fillna("") + " "
+           + df["type"].map(lambda t: qb.TYPE_LABEL.get(t, t)) + " " + df["used_in"].astype(str) + " "
+           + df["planned_in"].astype(str)).str.lower()
+    return df[hay.str.contains(term, regex=False)]
+
+
 def overview_table(bank):
     Q, P = bank["Questions"], bank["Parts"]
     qb.refresh_summaries(bank)
@@ -196,7 +225,7 @@ def render(ctx):
     bank = qb.get_bank()
     user = qb.editor_name()
     st.subheader("Exam Archive")
-    st.caption("Every question you upload or build ends up here. Select a row to edit it. "
+    st.caption("Every question you upload or build ends up here. "
                "Deleted questions go to the bin and can be restored. Save the archive from the sidebar.")
 
     with st.expander("➕ Add question manually"):
@@ -222,12 +251,12 @@ def render(ctx):
         return
 
     df = overview_table(bank)
-    view = df.reset_index(drop=True)
-    st.caption(f"{len(view)} question(s). Search with 🔍 at the top right of the table, sort by clicking a "
-               "column header. Select a row to edit it.")
+    term = search_box("arc_search", note="Select a row to edit it.")
+    view = apply_search(df, bank, term).reset_index(drop=True)
+    count_label(len(view), len(df))
     cols = ["title", "type", "points", "used_in", "planned_in", "edited_by", "edited_at", "created_by", "source"]
     sel = st.dataframe(display(view, cols, bank), hide_index=True, use_container_width=True, height=360,
-                       on_select="rerun", selection_mode="single-row", key="arc_table",
+                       on_select="rerun", selection_mode="single-row", key=f"arc_table_{term}",
                        column_config={"Title": st.column_config.TextColumn(width="medium"),
                                       "Statements (click to expand)": STATEMENTS_COL,
                                       "Keys complete": st.column_config.CheckboxColumn(width="small"),

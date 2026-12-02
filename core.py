@@ -106,17 +106,36 @@ def _fmt_cell(v):
     return str(v)
 
 
-def html_table(df, html_cols=("Name",), grade_cols=(), cell_style=None, max_height=520, widths=None):
+def html_table(df, html_cols=("Name",), grade_cols=(), cell_style=None, max_height=520, widths=None,
+               merge_by=None, merge_cols=()):
     """Render a read-only table: bold sticky headers, optional grade shading.
-    cell_style(col, value) -> css string, for custom colouring."""
+    cell_style(col, value) -> css string, for custom colouring.
+    merge_by / merge_cols: consecutive rows with the same merge_by value share one cell in merge_cols."""
     widths = {"Matrikelnummer": "9rem", **(widths or {})}
     head = "".join(f'<th style="{"width:" + widths[c] + ";" if c in widths else ""}">{_html.escape(str(c))}</th>'
                    for c in df.columns)
     body = []
-    for _, r in df.iterrows():
+    keys = list(df[merge_by]) if merge_by else []
+    span = {}
+    if merge_by:
+        i = 0
+        while i < len(keys):
+            j = i
+            while j + 1 < len(keys) and keys[j + 1] == keys[i]:
+                j += 1
+            span[i] = j - i + 1
+            i = j + 1
+    for ri, (_, r) in enumerate(df.iterrows()):
         tds = []
         for c in df.columns:
             v = r[c]
+            rowspan = ""
+            if merge_by and c in merge_cols:
+                if ri not in span:
+                    continue  # covered by the merged cell above
+                rowspan = f' rowspan="{span[ri]}"'
+                if span[ri] > 1:
+                    rowspan += ' class="merged"' 
             txt = str(v) if c in html_cols else _html.escape(_fmt_cell(v))
             style = ""
             if c in grade_cols and v in GRADE_COLORS:
@@ -124,7 +143,7 @@ def html_table(df, html_cols=("Name",), grade_cols=(), cell_style=None, max_heig
             elif cell_style:
                 style = cell_style(c, v) or ""
             num = isinstance(v, (int, float, np.integer, np.floating)) and not isinstance(v, bool)
-            tds.append(f'<td style="{style}{"text-align:right;" if num else ""}">{txt}</td>')
+            tds.append(f'<td{rowspan} style="{style}{"text-align:right;" if num else ""}">{txt}</td>')
         body.append("<tr>" + "".join(tds) + "</tr>")
     st.markdown(
         f"""<div style="max-height:{max_height}px;overflow:auto;border:1.5px solid #e2e8f0;border-radius:10px;margin-bottom:1.6rem;">
@@ -135,4 +154,6 @@ def html_table(df, html_cols=("Name",), grade_cols=(), cell_style=None, max_heig
 div[data-testid="stMarkdownContainer"] table th {{ font-weight:700; color:#0f172a; text-align:left;
   padding:0.45rem 0.7rem; border-bottom:1.5px solid #e2e8f0; white-space:nowrap; }}
 div[data-testid="stMarkdownContainer"] table td {{ padding:0.38rem 0.7rem; border-bottom:1px solid #f1f5f9; }}
+div[data-testid="stMarkdownContainer"] table td.merged {{ vertical-align:top; border-bottom:1.5px solid #e2e8f0;
+  background:#fafafa; }}
 </style>""", unsafe_allow_html=True)

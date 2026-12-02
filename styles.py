@@ -91,6 +91,23 @@ section[data-testid="stSidebar"] > div:first-child { background: transparent !im
 div[class*="_ptsbox_warn"] input { border: 2px solid #dc2626 !important; background: #fef2f2 !important; }
 div[class*="_ptsbox_warn"] span.pts-warn { color: #dc2626 !important; font-size: 0.72rem; font-weight: 600; }
 
+/* ── Plotly: always-visible download icon instead of the camera ── */
+.modebar-btn[data-title*="Download"] svg { display: none !important; }
+.modebar-btn[data-title*="Download"]::before { content: "download"; font-family: "Material Symbols Rounded";
+  font-size: 22px; line-height: 1; color: #4b5563; }
+.modebar-btn[data-title*="Download"]:hover::before { color: #111827; }
+.modebar { background: transparent !important; }
+
+/* exam question rows: ✕ overlaid at the right end of the expander bar */
+div[class*="st-key-genq_"] { position: relative; }
+div[class*="st-key-genrm_"] { position: absolute !important; top: 6px; right: 10px; width: auto !important; z-index: 5; }
+div[class*="st-key-genrm_"] button { border: none !important; background: transparent !important; box-shadow: none !important;
+  padding: 0.2rem 0.55rem !important; min-height: 0 !important; color: #6b7280 !important; }
+div[class*="st-key-genrm_"] button:hover { color: #dc2626 !important; background: #fef2f2 !important; }
+
+/* hidden field that carries the drag-and-drop order of exam questions */
+div[class*="st-key-gen_order_wrap"] { display: none !important; }
+
 /* ── Tabs ────────────────────────────────────────────────────────────────── */
 [data-testid="stTabs"] [role="tablist"] { gap: 1.75rem; border-bottom: none !important; justify-content: center !important; }
 [data-testid="stTabs"] [role="tablist"]::after { display: none !important; }

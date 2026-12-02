@@ -1,5 +1,6 @@
 """Exam Generator tab: pick questions or single statements, arrange by drag & drop,
 edit everything on one page, export OLAT import file + Word (questions / solutions)."""
+import io
 import re
 import uuid
 
@@ -8,7 +9,7 @@ import streamlit as st
 
 import qbank as qb
 from core import validate_semester
-from tabs.archive import question_form, overview_table, display, STATEMENTS_COL
+from tabs.archive import question_form, overview_table, display, STATEMENTS_COL, search_box, apply_search, count_label
 
 try:
     from streamlit_sortables import sort_items
@@ -69,6 +70,57 @@ SORT_CSS = """
 """
 
 
+def _drag_script():
+    """Make the question rows draggable (HTML5 drag & drop in the page). On drop, the new order is
+    written into the hidden 'gen_order' field, which triggers a rerun that applies it."""
+    import json
+    import streamlit.components.v1 as components
+    js = r"""
+(function () {
+  if (window.__genDnd) return; window.__genDnd = true;   // installed once, in the page itself
+  const doc = document, SEL = 'div[class*="st-key-genq_"]';
+  const rows = () => [...doc.querySelectorAll(SEL)];
+  const uid = r => [...r.classList].find(c => c.startsWith("st-key-genq_")).slice(12);
+  const clearMarks = () => rows().forEach(r => { r.style.boxShadow = ""; });
+  function commit(order) {
+    const inp = doc.querySelector('div[class*="st-key-gen_order_wrap"] input');
+    if (!inp) return;
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set;
+    inp.focus(); setter.call(inp, order.join(","));
+    inp.dispatchEvent(new Event("input", { bubbles: true }));
+    inp.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", code: "Enter", keyCode: 13, bubbles: true }));
+    inp.blur();
+  }
+  const mark = () => rows().forEach(r => { if (!r.draggable) { r.draggable = true; r.style.cursor = "grab"; } });
+  mark(); new MutationObserver(mark).observe(doc.body, { childList: true, subtree: true });
+  doc.addEventListener("dragstart", e => {
+    const r = e.target.closest && e.target.closest(SEL); if (!r) return;
+    if (e.target.closest("input, textarea, [data-testid=stDataFrame], [data-testid=stExpanderDetails]")) { e.preventDefault(); return; }
+    window.__genDrag = uid(r); r.style.opacity = "0.45";
+    e.dataTransfer.effectAllowed = "move"; e.dataTransfer.setData("text/plain", window.__genDrag);
+  }, true);
+  doc.addEventListener("dragend", e => { rows().forEach(r => r.style.opacity = ""); clearMarks(); }, true);
+  doc.addEventListener("dragover", e => {
+    const r = e.target.closest && e.target.closest(SEL); if (!r || !window.__genDrag) return;
+    e.preventDefault(); clearMarks();
+    const b = r.getBoundingClientRect(), after = e.clientY > b.top + b.height / 2;
+    r.style.boxShadow = after ? "0 3px 0 0 #2563eb" : "0 -3px 0 0 #2563eb"; r.dataset.after = after ? "1" : "";
+  }, true);
+  doc.addEventListener("drop", e => {
+    const r = e.target.closest && e.target.closest(SEL); const src = window.__genDrag;
+    window.__genDrag = null; clearMarks(); if (!r || !src) return;
+    e.preventDefault(); if (src === uid(r)) return;
+    const order = rows().map(uid).filter(u => u !== src);
+    let i = order.indexOf(uid(r)); if (r.dataset.after) i += 1;
+    order.splice(i, 0, src); commit(order);
+  }, true);
+})();
+"""
+    components.html("<script>(function(){const d=window.parent.document;if(window.parent.__genDnd)return;"
+                    "const s=d.createElement('script');s.textContent=" + json.dumps(js) + ";d.head.appendChild(s);})();"
+                    "</script>", height=0)
+
+
 def render(ctx):
     bank = qb.get_bank()
     gen = _gen()
@@ -96,15 +148,15 @@ def render(ctx):
         view = pd.DataFrame(columns=["qid", "title", "type", "topic", "statements", "keys_ok", "used_in", "planned_in"])
     else:
         df = overview_table(bank)
-        view = df.reset_index(drop=True)
+        term = search_box("gen_search", note="Tick a question to add it to the exam, untick to remove it.")
+        view = apply_search(df, bank, term).reset_index(drop=True)
 
-    st.caption("Tick a question to add it to the exam, untick to remove it. Search with 🔍 at the top right of "
-               "the table, sort by clicking a column header, click a Statements cell to see all statements.")
+    count_label(len(view), len(Q) if not Q.empty else None)
     in_exam = {e.get("src_qid") for e in gen if e.get("src_qid")}
     table = display(view, ["title", "type", "used_in", "planned_in"], bank)
     table.insert(0, "In exam", pd.Series(view["qid"].isin(in_exam).values if len(view) else [], dtype=bool))
     edited = st.data_editor(table, hide_index=True, use_container_width=True, height=320,
-                            key=f"gen_table_{st.session_state.get('gen_tver', 0)}", disabled=[c for c in table.columns if c != "In exam"],
+                            key=f"gen_table_{st.session_state.get('gen_tver', 0)}_{st.session_state.get('gen_search', '')}", disabled=[c for c in table.columns if c != "In exam"],
                             column_config={"In exam": st.column_config.CheckboxColumn(width="small"),
                                            "Title": st.column_config.TextColumn(width="medium"),
                                            "Statements (click to expand)": STATEMENTS_COL,
@@ -137,19 +189,29 @@ def render(ctx):
         return
 
     # ── 2. Arrange & edit ─────────────────────────────────────────────────────
-    st.markdown("#### 2 · Arrange & edit")
-    drag = HAVE_SORT and st.toggle("Drag to reorder & mix statements", key="gen_drag",
-                                   help="Shows the questions as drag-and-drop lists: reorder questions, and move "
-                                        "statements within or between questions.")
-    if drag:
-        st.caption("Drag questions to reorder them.")
-        labels = [_qlabel(e, i) for i, e in enumerate(gen, 1)]
-        new = sort_items(labels, direction="vertical", key=f"sort_q_{ver}", custom_style=SORT_CSS)
-        if new != labels:
-            by = dict(zip(labels, gen))
-            st.session_state["gen"] = [by[l] for l in new]
+    h_l, h_r = st.columns([5, 1], vertical_alignment="center")
+    h_l.markdown("#### 2 · Arrange & edit")
+    if h_r.button("Clear exam", key="gen_clear", use_container_width=True):
+        st.session_state["gen"] = []
+        _reset_table()
+        _bump()
+        st.rerun()
+    # apply an order dropped in the browser (written into the hidden field by the drag script)
+    order = st.session_state.get("gen_order", "")
+    if order:
+        uids = order.split(",")
+        by = {e["uid"]: e for e in gen}
+        if sorted(uids) == sorted(by):
+            st.session_state["gen"] = gen = [by[u] for u in uids]
             _bump()
-            st.rerun()
+        st.session_state["gen_order"] = ""
+    with st.container(key="gen_order_wrap"):
+        st.text_input("order", key="gen_order", label_visibility="collapsed")
+
+    mix = HAVE_SORT and st.toggle("Mix statements between questions", key="gen_drag",
+                                  help="Shows the statements as drag-and-drop lists to move them within or "
+                                       "between questions.")
+    if mix:
         movable = [e for e in gen if e["type"] != "ESSAY"]
         if movable:
             pool, containers = {}, []
@@ -170,37 +232,26 @@ def render(ctx):
                 _bump()
                 st.rerun()
     else:
-        st.caption("Open a question to edit it and its statements. ▲ ▼ move it, ✕ removes it.")
+        st.caption("Drag a question to reorder. Open it to edit it and its statements.")
         for i, eq in enumerate(list(gen)):
             warn = qb.validate(eq)
             head = _qlabel(eq, i + 1) + (f"  ⚠️ {'; '.join(warn)}" if warn else "  ✅")
-            c_exp, c_up, c_dn, c_rm = st.columns([13, 1, 1, 1], vertical_alignment="top", gap="small")
-            with c_exp.expander(head, expanded=False):
-                fields, parts = question_form(eq, key=f"g_{eq['uid']}_{ver}")
-                prev = {p["pid"]: p for p in eq["parts"]}
-                eq.update(fields)
-                eq["parts"] = [{"pid": p.get("pid") or _uid(), "text": p["text"], "key": p["key"],
-                                "extra": p.get("extra", ""),
-                                "origin_pid": prev.get(p.get("pid"), {}).get("origin_pid"),
-                                "src_qid": prev.get(p.get("pid"), {}).get("src_qid")} for p in parts]
-            if c_up.button("▲", key=f"up_{eq['uid']}", disabled=i == 0, help="Move up"):
-                gen[i - 1], gen[i] = gen[i], gen[i - 1]
-                _bump()
-                st.rerun()
-            if c_dn.button("▼", key=f"dn_{eq['uid']}", disabled=i == len(gen) - 1, help="Move down"):
-                gen[i + 1], gen[i] = gen[i], gen[i + 1]
-                _bump()
-                st.rerun()
-            if c_rm.button("✕", key=f"rm_{eq['uid']}", help="Remove from exam"):
-                gen.remove(eq)
-                _reset_table()
-                _bump()
-                st.rerun()
-    if st.button("Clear exam", key="gen_clear"):
-        st.session_state["gen"] = []
-        _reset_table()
-        _bump()
-        st.rerun()
+            with st.container(key=f"genq_{eq['uid']}"):
+                with st.expander(head, expanded=False):
+                    fields, parts = question_form(eq, key=f"g_{eq['uid']}_{ver}")
+                    prev = {p["pid"]: p for p in eq["parts"]}
+                    eq.update(fields)
+                    eq["parts"] = [{"pid": p.get("pid") or _uid(), "text": p["text"], "key": p["key"],
+                                    "extra": p.get("extra", ""),
+                                    "origin_pid": prev.get(p.get("pid"), {}).get("origin_pid"),
+                                    "src_qid": prev.get(p.get("pid"), {}).get("src_qid")} for p in parts]
+                with st.container(key=f"genrm_{eq['uid']}"):  # ✕ shown at the right end of the row
+                    if st.button("✕", key=f"rm_{eq['uid']}", help="Remove from exam"):
+                        gen.remove(eq)
+                        _reset_table()
+                        _bump()
+                        st.rerun()
+        _drag_script()
 
     # ── Export ────────────────────────────────────────────────────────────────
     st.markdown("##### Export")
@@ -225,17 +276,18 @@ def render(ctx):
         st.session_state["gen_committed"] = (label, new)
 
     safe = re.sub(r"[^\w\-]+", "_", f"{name}_{sem}_{etype}").strip("_") or "exam"
-    d1, d2, d3 = st.columns(3)
+    import zipfile
+    wbuf = io.BytesIO()
+    with zipfile.ZipFile(wbuf, "w", zipfile.ZIP_DEFLATED) as z:
+        z.writestr(f"{safe}.docx", qb.export_docx(title, gen, False, hints))
+        z.writestr(f"{safe}_responses.docx", qb.export_docx(title, gen, True, hints))
+    d1, d2 = st.columns(2)
     d1.download_button("📥 OLAT import (.xlsx)", data=qb.export_olat_xlsx(gen), file_name=f"{safe}_OLAT_import.xlsx",
                        disabled=not ready, on_click=commit, use_container_width=True, type="primary",
                        mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
-    d2.download_button("📄 Word: questions", data=qb.export_docx(title, gen, False, hints),
-                       file_name=f"{safe}.docx", disabled=not ready, on_click=commit, use_container_width=True,
-                       mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document")
-    d3.download_button("📄 Word: solutions", data=qb.export_docx(title, gen, True, hints),
-                       file_name=f"{safe}_responses.docx", disabled=not ready, on_click=commit,
-                       use_container_width=True,
-                       mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document")
+    d2.download_button("📄 Word (questions + solutions)", data=wbuf.getvalue(), file_name=f"{safe}_Word.zip",
+                       disabled=not ready, on_click=commit, use_container_width=True, mime="application/zip",
+                       help="A zip with both Word files: the exam and the version with solutions.")
     if st.session_state.get("gen_committed", (None,))[0] == label:
         new = st.session_state["gen_committed"][1]
         st.success(f"Marked as planned for “{label}” in the archive"
