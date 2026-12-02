@@ -35,7 +35,9 @@ def render(ctx):
         for col in results_export.columns:
             if col not in skip_cols:
                 results_export[col] = results_export[col].apply(fmt)
-        results_export['disc_pt'] = results_export['disc_pt'].apply(lambda x: 'Yes' if x == '1' else 'No')
+        de = st.session_state.get("tb_lang", "English") == "Deutsch"
+        yes, no = ("Ja", "Nein") if de else ("Yes", "No")
+        results_export['disc_pt'] = results_export['disc_pt'].apply(lambda x: yes if x == '1' else no)
 
         def to_csv(df):
             return df.to_csv(index=False, encoding="utf-8-sig", quoting=csv.QUOTE_ALL).encode("utf-8-sig")
@@ -44,47 +46,93 @@ def render(ctx):
         ex_name = (ctx.sb_exam_name or "").strip()
         semester = (ctx.sb_semester or "").strip().upper()
         total_points = ctx.grading_max or full_points  # the points that count as 100 % (override in the sidebar)
+        def sec_de(sec):
+            """German section name for the common OLAT section types (others unchanged)."""
+            low = sec.lower()
+            for keys, name in ((("kprim",), "KPrim-Fragen"), (("short answer", "lückentext", "fill"), "Lückentexte"),
+                               (("essay", "freitext", "offene"), "Essayfragen"),
+                               (("single choice",), "Single-Choice-Fragen"),
+                               (("multiple choice",), "Multiple-Choice-Fragen")):
+                if any(k in low for k in keys):
+                    return name
+            return sec
+
+        def num(v):
+            return f"{v:g}"
+
         parts_txt = []
         for sec in sections:
             n = len(EXAM[sec])
             mp = maxpoints.get(sec, 0)
             each = mp / n if n else 0
-            parts_txt.append(f"{sec} were worth {each:g} point{'s' if each != 1 else ''} each"
-                             if n and float(each * 2).is_integer() else f"{sec} were worth {mp:g} points in total")
+            per_q = bool(n) and float(each * 2).is_integer()
+            if de:
+                parts_txt.append(f"die {sec_de(sec)} ergaben je {num(each)} Punkt{'e' if each != 1 else ''}"
+                                 if per_q else f"die {sec_de(sec)} ergaben insgesamt {num(mp)} Punkte")
+            else:
+                parts_txt.append(f"{sec} were worth {num(each)} point{'s' if each != 1 else ''} each"
+                                 if per_q else f"{sec} were worth {num(mp)} points in total")
         points_sentence = "; ".join(parts_txt) + "."
         points_sentence = points_sentence[0].upper() + points_sentence[1:]
         if ctx.award_kp:
-            points_sentence += (" Students who fell just one point short of passing were granted a "
+            points_sentence += (" Studierenden, denen nur ein Punkt zum Bestehen fehlte, wurde ein Kulanzpunkt "
+                                "gewährt." if de else
+                                " Students who fell just one point short of passing were granted a "
                                 "discretionary point (Kulanzpunkt).")
 
-        lines = [
-            "Dear {{Vorname}} {{Nachname}},", "",
-            f"Please find below your examination results for the {ex_name} exam in {semester} semester for review.", "",
-            "N.B.: this email was generated automatically. Please reply only in an emergency. "
-            "For general questions, please use the OLAT forum. "
-            "This email replaces the OLAT exam review (Prüfungseinsicht).", "",
-            "Your points are listed below by section. " + points_sentence, "",
-        ]
+        if de:
+            lines = [
+                "Guten Tag {{Vorname}} {{Nachname}}", "",
+                f"Nachfolgend finden Sie Ihre Resultate der Prüfung {ex_name} im {semester} zur Einsicht.", "",
+                "Hinweis: Diese E-Mail wurde automatisch generiert. Bitte antworten Sie nur in dringenden Fällen. "
+                "Für allgemeine Fragen nutzen Sie bitte das OLAT-Forum. "
+                "Diese E-Mail ersetzt die Prüfungseinsicht auf OLAT.", "",
+                "Ihre Punkte sind unten nach Sektionen aufgelistet. " + points_sentence, "",
+            ]
+        else:
+            lines = [
+                "Dear {{Vorname}} {{Nachname}},", "",
+                f"Please find below your examination results for the {ex_name} exam in {semester} semester for review.", "",
+                "N.B.: this email was generated automatically. Please reply only in an emergency. "
+                "For general questions, please use the OLAT forum. "
+                "This email replaces the OLAT exam review (Prüfungseinsicht).", "",
+                "Your points are listed below by section. " + points_sentence, "",
+            ]
+        P = "Punkte" if de else "Points"
         for sec in EXAM:
             slug = slugify(sec)
-            lines += [f"{sec} (Total: {{{{{slug}}}}}/{maxpoints.get(sec, 0):g} Points)", ""]
-            lines += [f"    \u2013 {q}: {{{{{slug}_{i}}}}} Points" for i, q in enumerate(EXAM[sec], 1)]
+            lines += [f"{sec_de(sec) if de else sec} (Total: {{{{{slug}}}}}/{num(maxpoints.get(sec, 0))} {P})", ""]
+            lines += [f"    \u2013 {q}: {{{{{slug}_{i}}}}} {P}" for i, q in enumerate(EXAM[sec], 1)]
             lines.append("")
-        lines += [
-            "Discretionary Point awarded?", "{{disc_pt}}", "",
-            f"In total, you achieved {{{{student_total_kp}}}} of {total_points:g} points "
-            "corresponding to a score of {{percent_kp}} % and a final grade of {{grade}}. "
-            "Find attached the full grade distribution, including the (adjusted) percentage threshold for each grade.",
-            "", "Kind regards,", f"The {ex_name} Team",
-        ]
+        if de:
+            lines += [
+                "Kulanzpunkt erhalten?", "{{disc_pt}}", "",
+                f"Insgesamt haben Sie {{{{student_total_kp}}}} von {num(total_points)} Punkten erreicht. "
+                "Dies entspricht {{percent_kp}} % und der Note {{grade}}. Im Anhang finden Sie die vollständige "
+                "Notenverteilung inklusive der (angepassten) Prozentgrenzen für jede Note.",
+                "", "Freundliche Grüsse", f"Das {ex_name.replace(' ', '-')}-Team",
+            ]
+        else:
+            lines += [
+                "Discretionary Point awarded?", "{{disc_pt}}", "",
+                f"In total, you achieved {{{{student_total_kp}}}} of {num(total_points)} points "
+                "corresponding to a score of {{percent_kp}} % and a final grade of {{grade}}. "
+                "Find attached the full grade distribution, including the (adjusted) percentage threshold for each grade.",
+                "", "Kind regards,", f"The {ex_name} Team",
+            ]
         generated = "\n".join(lines)
         # follow the sidebar until the text is edited by hand
-        if "tb_text" not in st.session_state or st.session_state["tb_text"] == st.session_state.get("tb_gen_prev"):
+        # (a language switch always rebuilds the text)
+        lang_now = "de" if de else "en"
+        if ("tb_text" not in st.session_state or st.session_state["tb_text"] == st.session_state.get("tb_gen_prev")
+                or st.session_state.get("tb_lang_prev", lang_now) != lang_now):
             st.session_state["tb_text"] = generated
         st.session_state["tb_gen_prev"] = generated
+        st.session_state["tb_lang_prev"] = lang_now
 
-        h_l, h_r = st.columns([5, 1], vertical_alignment="center")
+        h_l, h_m, h_r = st.columns([4, 1, 1], vertical_alignment="center")
         h_l.markdown("#### Email text")
+        h_m.selectbox("Language", ["English", "Deutsch"], key="tb_lang", label_visibility="collapsed")
         h_r.button("Regenerate", key="tb_reset", use_container_width=True,
                    help="Discard your edits and rebuild the text from the sidebar settings.",
                    on_click=lambda: st.session_state.update(tb_text=generated))
