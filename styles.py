@@ -175,6 +175,23 @@ div[class*="st-key-genq_"] { margin-left: 1.6rem; width: calc(100% - 1.6rem) !im
 div[class*="st-key-gensec_"] { margin-top: 0.6rem; }
 /* no link icon next to headings */
 [data-testid="stHeaderActionElements"], [data-testid="stHeadingWithActionElements"] a[href^="#"] { display: none !important; }
+/* tabs wrap onto a second line instead of scrolling when the window is narrow */
+[data-testid="stTabs"] [role="tablist"] { flex-wrap: wrap !important; justify-content: center !important;
+  overflow: visible !important; }
+[data-testid="stTabs"] [data-testid="stTabsScrollButton"], [data-testid="stTabs"] button[aria-label*="croll"] { display: none !important; }
+/* ── narrow windows / phones: sidebar on top, content below (no overlay) ── */
+@media (max-width: 900px) {
+  [data-testid="stAppViewContainer"] { flex-direction: column !important; }
+  section[data-testid="stSidebar"] { position: relative !important; width: 100% !important; min-width: 0 !important;
+    max-width: none !important; height: auto !important; transform: none !important; left: 0 !important; }
+  section[data-testid="stSidebar"] > div:first-child { margin: 12px !important; height: auto !important;
+    width: calc(100% - 24px) !important; }
+  [data-testid="stSidebarContent"], [data-testid="stSidebarUserContent"] { height: auto !important; overflow: visible !important; }
+  [data-testid="stAppViewContainer"] { overflow: auto !important; }
+  [data-testid="stAppViewContainer"] > div { position: static !important; height: auto !important; }
+  section[data-testid="stMain"] { position: relative !important; width: 100% !important; height: auto !important;
+    overflow: visible !important; }
+}
 /* ── clickable question tables (archive / generator) ── */
 div[class*="_clickwrap"] { display: none !important; }
 .ctbl { overflow: auto; border: 1.5px solid #e2e8f0; border-radius: 10px; margin-bottom: 1rem; }
