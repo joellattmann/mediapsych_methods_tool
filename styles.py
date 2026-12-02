@@ -44,40 +44,44 @@ html, body, [class*="css"] { font-family: "Inter", "Segoe UI", sans-serif; }
 h1 { font-size: 1.75rem !important; font-weight: 700 !important; letter-spacing: -0.5px; color: #0f172a !important; margin-bottom: 0.25rem !important; }
 
 /* ── Sidebar ─────────────────────────────────────────────────────────────── */
-[data-testid="stSidebar"] { background: #0f172a !important; border-right: none; }
-[data-testid="stSidebar"], [data-testid="stSidebar"] *, [data-testid="stSidebar"] label, [data-testid="stSidebar"] p, [data-testid="stSidebar"] span, [data-testid="stSidebar"] div { color: #e2e8f0 !important; }
+/* floating, transparent panel with a grey outline */
+section[data-testid="stSidebar"] { background: transparent !important; border-right: none !important; box-shadow: none !important; }
+section[data-testid="stSidebar"] > div:first-child { background: transparent !important; margin: 12px 0 12px 12px;
+  height: calc(100vh - 24px) !important; border: 1px solid #d1d5db; border-radius: 14px; }
+[data-testid="stSidebar"], [data-testid="stSidebar"] *, [data-testid="stSidebar"] label, [data-testid="stSidebar"] p,
+[data-testid="stSidebar"] span, [data-testid="stSidebar"] div { color: #111827 !important; }
 [data-testid="stSidebar"] h1,
 [data-testid="stSidebar"] h2,
-[data-testid="stSidebar"] h3 { color: #f8fafc !important; font-size: 0.75rem !important; font-weight: 600 !important; text-transform: uppercase; letter-spacing: 0.08em; margin-top: 1.2rem !important; }
+[data-testid="stSidebar"] h3 { color: #111827 !important; font-size: 0.75rem !important; font-weight: 700 !important; text-transform: uppercase; letter-spacing: 0.08em; margin-top: 1.2rem !important; }
 [data-testid="stSidebar"] .stTextInput input,
-[data-testid="stSidebar"] .stNumberInput input { background: #1e293b !important; border: 1px solid #334155 !important; color: #f1f5f9 !important; border-radius: 6px !important; }
-[data-testid="stSidebar"] .stTextInput input::placeholder,
-[data-testid="stSidebar"] .stNumberInput input::placeholder,
-[data-testid="stSidebar"] input::placeholder { color: #94a3b8 !important; opacity: 1 !important; }
-[data-testid="stSidebar"] .stRadio label span { color: #e2e8f0 !important; }
-[data-testid="stSidebar"] [data-baseweb="select"] > div { background: #1e293b !important; border: 1px solid #334155 !important; border-radius: 6px !important; }
-[data-testid="stSidebar"] [data-baseweb="select"] * { color: #f1f5f9 !important; }
-[data-testid="stSidebar"] [data-baseweb="select"] svg { fill: #94a3b8 !important; }
-[data-testid="stSidebar"] .stCheckbox label span { color: #e2e8f0 !important; }
+[data-testid="stSidebar"] .stNumberInput input { background: #f3f4f6 !important; border: 1px solid #d1d5db !important; color: #111827 !important; border-radius: 6px !important; }
 [data-testid="stSidebar"] input::placeholder,
-[data-testid="stSidebar"] textarea::placeholder { color: #94a3b8 !important; opacity: 1 !important; }
-[data-testid="stSidebar"] hr { border-color: #1e293b !important; }
-[data-testid="stSidebar"] [data-testid="stFileUploader"] { background: #1e293b !important; border: 1px solid #334155 !important; border-radius: 8px !important; padding: 0.55rem 0.75rem 0.75rem !important; }
-[data-testid="stSidebar"] [data-testid="stFileUploader"] * { color: #94a3b8 !important; background: transparent !important; }
+[data-testid="stSidebar"] textarea::placeholder { color: #6b7280 !important; opacity: 1 !important; }
+[data-testid="stSidebar"] [data-baseweb="select"] > div { background: #f3f4f6 !important; border: 1px solid #d1d5db !important; border-radius: 6px !important; }
+[data-testid="stSidebar"] [data-baseweb="select"] * { color: #111827 !important; }
+[data-testid="stSidebar"] [data-baseweb="select"] svg { fill: #6b7280 !important; }
+[data-testid="stSidebar"] hr { border-color: #e5e7eb !important; }
+[data-testid="stSidebar"] [data-testid="stFileUploader"] { background: #f3f4f6 !important; border: 1px solid #d1d5db !important; border-radius: 8px !important; padding: 0.55rem 0.75rem 0.75rem !important; }
+[data-testid="stSidebar"] [data-testid="stFileUploader"] * { color: #4b5563 !important; background: transparent !important; }
 [data-testid="stSidebar"] [data-testid="stFileUploader"] [data-testid="stWidgetLabel"],
-[data-testid="stSidebar"] [data-testid="stFileUploader"] [data-testid="stWidgetLabel"] * { color: #ffffff !important; font-weight: 700 !important; }
-[data-testid="stSidebar"] [data-testid="stFileUploaderDropzone"] { background: #1e293b !important; border: 1px dashed #334155 !important; }
-[data-testid="stSidebar"] .stNumberInput button { background: #334155 !important; color: #e2e8f0 !important; border: 1px solid #475569 !important; }
-[data-testid="stSidebar"] .stNumberInput button:hover { background: #475569 !important; }
-[data-testid="stSidebar"] .stNumberInput input { background: #1e293b !important; color: #f1f5f9 !important; }
-[data-testid="stSidebar"] .stAlert { background: #1e293b !important; border: 1px solid #334155 !important; font-size: 0.8rem !important; }
-[data-testid="stSidebar"] .stButton > button { background: #1e293b !important; border-color: #334155 !important; color: #e2e8f0 !important; width: 100%; }
-[data-testid="stSidebar"] .stButton > button:hover { background: #334155 !important; }
-[data-testid="stSidebar"] [data-testid="stDownloadButton"] > button { background: #1e293b !important; border: 1px solid #334155 !important; width: 100%; }
-[data-testid="stSidebar"] [data-testid="stDownloadButton"] > button * { color: #e2e8f0 !important; }
+[data-testid="stSidebar"] [data-testid="stFileUploader"] [data-testid="stWidgetLabel"] * { color: #111827 !important; font-weight: 700 !important; }
+[data-testid="stSidebar"] [data-testid="stFileUploaderDropzone"] { background: #ffffff !important; border: 1px dashed #d1d5db !important; }
+[data-testid="stSidebar"] [data-testid="stFileUploaderDropzone"] button { background: #f3f4f6 !important; border: 1px solid #d1d5db !important; }
+[data-testid="stSidebar"] .stNumberInput button { background: #e5e7eb !important; color: #111827 !important; border: 1px solid #d1d5db !important; }
+[data-testid="stSidebar"] .stNumberInput button:hover { background: #d1d5db !important; }
+[data-testid="stSidebar"] .stAlert, [data-testid="stSidebar"] [data-testid="stAlert"] > div { background: #f3f4f6 !important; border: 1px solid #d1d5db !important; font-size: 0.8rem !important; }
+[data-testid="stSidebar"] [data-testid="stExpander"] { background: #f3f4f6 !important; border: 1px solid #d1d5db !important; }
+[data-testid="stSidebar"] .stButton > button { background: #f3f4f6 !important; border: 1px solid #d1d5db !important; color: #111827 !important; width: 100%; }
+[data-testid="stSidebar"] .stButton > button:hover { background: #e5e7eb !important; }
+[data-testid="stSidebar"] [data-testid="stDownloadButton"] > button { background: #f3f4f6 !important; border: 1px solid #d1d5db !important; width: 100%; }
+[data-testid="stSidebar"] [data-testid="stDownloadButton"] > button * { color: #111827 !important; }
 [data-testid="stSidebar"] [data-testid="stDownloadButton"] > button[kind="primary"],
 [data-testid="stSidebar"] [data-testid="stDownloadButton"] > button[data-testid="stBaseButton-primary"] { background: #2563eb !important; border-color: #2563eb !important; }
 [data-testid="stSidebar"] [data-testid="stDownloadButton"] > button[data-testid="stBaseButton-primary"] * { color: #ffffff !important; }
+
+/* ── Points field highlighted after a question-type change ── */
+div[class*="_ptsbox_warn"] input { border: 2px solid #dc2626 !important; background: #fef2f2 !important; }
+div[class*="_ptsbox_warn"] span.pts-warn { color: #dc2626 !important; font-size: 0.72rem; font-weight: 600; }
 
 /* ── Tabs ────────────────────────────────────────────────────────────────── */
 [data-testid="stTabs"] [role="tablist"] { gap: 1.75rem; border-bottom: 2px solid #e2e8f0; }

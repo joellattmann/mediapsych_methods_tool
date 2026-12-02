@@ -238,10 +238,28 @@ def signature(qtype, stem, parts):
                                      or qtype == "FIB"))
 
 
+def has_text(q):
+    """True if the question has wording: a question text, or (Lückentext) text segments."""
+    if not q:
+        return False
+    if clean(q.get("stem")):
+        return True
+    return any(clean(p.get("key")) == "TEXT" and clean(p.get("text")) for p in (q.get("parts") or []))
+
+
+def qids_with_text(bank):
+    """Set of question ids that have wording (vectorised has_text for the whole archive)."""
+    Q, P = bank["Questions"], bank["Parts"]
+    ids = set(Q.loc[Q["stem"].map(clean) != "", "qid"])
+    if not P.empty:
+        ids |= set(P.loc[(P["key"].map(clean) == "TEXT") & (P["text"].map(clean) != ""), "qid"])
+    return ids
+
+
 def find_duplicate(bank, qd):
     """qid of an existing question with the same type, stem and part texts, else None."""
     sig = signature(qd.get("type"), qd.get("stem"), qd.get("parts", []))
-    if not sig[1]:  # no question text (e.g. title-only from OLAT results): never a duplicate
+    if not has_text(qd):  # no wording (e.g. title-only from OLAT results): never a duplicate
         return None
     Q = bank["Questions"]
     cand = Q[(Q["type"] == qd.get("type")) & (Q["stem"].map(norm) == sig[1])]
@@ -549,7 +567,7 @@ def import_questions(bank, questions, user, source):
     added = merged = 0
     for qd in questions:
         sig = signature(qd.get("type"), qd.get("stem"), qd.get("parts", []))
-        qid = sigs.get(sig) if sig[1] else None
+        qid = sigs.get(sig) if has_text(qd) else None
         if qid:
             merged += 1
             if qid in new_by_qid:  # duplicate within this upload: fill gaps in the pending rows
@@ -796,23 +814,31 @@ def record_results(bank, file_bytes, label, user, wording=None, planned=None, di
     if planned:
         U = U[~((U["exam"] == planned) & (U["status"] == "planned"))]
     U = U[~((U["exam"] == label) & (U["status"] == "used"))]
+    # difficulty / discrimination per question and statement (same as the Item analysis tab)
+    linked = [{"q": question_dict(bank, qid), "via": m["via"] or "created"} for qid, m in zip(qids, matches)]
+    ia = item_analysis(items, data, linked)
     rows, ts = [], now()
     for order, (it, qid) in enumerate(zip(items, qids), start=1):
         pts = pd.to_numeric(data.iloc[:, it["cols"]["points"]], errors="coerce") if it["cols"]["points"] is not None else pd.Series(dtype=float)
+        qa = ia[(ia["no"] == order) & (ia["level"] == "question")]
+        sa = ia[(ia["no"] == order) & (ia["level"] == "statement")].reset_index(drop=True)
         rows.append({"qid": qid, "pid": None, "origin_pid": None, "exam": label, "status": "used", "order": order,
                      "olat_title": it["title"], "n": int(pts.notna().sum()),
                      "mean": round(float(pts.mean()), 3) if pts.notna().any() else None,
                      "max": float(pts.max()) if pts.notna().any() else None,
+                     "difficulty": qa["p"].iloc[0] if len(qa) else None,
+                     "discrimination": qa["r_it"].iloc[0] if len(qa) else None,
                      "recorded_by": user, "recorded_at": ts})
         parts = [p for p in question_dict(bank, qid)["parts"] if p["key"] != "TEXT"]
-        for p, c in zip(parts, it["cols"]["parts"]):
+        for j, (p, c) in enumerate(zip(parts, it["cols"]["parts"])):
             resp = data.iloc[:, c].map(clean)
             answered = resp[resp != ""]
-            pct = None
-            if p["key"] in ("+", "-") and len(answered):
-                pct = round(float((answered == p["key"]).mean()), 3)
+            srow = sa.iloc[j] if j < len(sa) else None
             rows.append({"qid": qid, "pid": p["pid"], "origin_pid": p["origin_pid"], "exam": label, "status": "used",
-                         "order": order, "olat_title": it["title"], "n": int(len(answered)), "pct_correct": pct,
+                         "order": order, "olat_title": it["title"], "n": int(len(answered)),
+                         "pct_correct": srow["p"] if srow is not None else None,
+                         "difficulty": srow["p"] if srow is not None else None,
+                         "discrimination": srow["r_it"] if srow is not None else None,
                          "recorded_by": user, "recorded_at": ts})
     bank["Usage"] = _append(U.reset_index(drop=True), rows, U_COLS)
     if dirty:
@@ -855,7 +881,7 @@ def supply_wording(bank, label, wording, user):
             rep["unmatched"] += 1
             continue
         cur = question_dict(bank, qid)
-        if clean(cur["stem"]):
+        if has_text(cur):
             rep["kept"] += 1
             continue
         dup = find_duplicate(bank, wq)
@@ -925,10 +951,10 @@ def item_analysis(items, data, matches):
                      "n": len(data), "mean": round(float(pts[i].mean()), 2), "max": mx,
                      "p": round(float(pts[i].mean() / mx), 2) if mx else None,
                      "r_it": corr(pts[i], rest),
-                     "linked": m["via"] if m["q"] and clean(m["q"].get("stem")) else "—"})
+                     "linked": m["via"] if has_text(m["q"]) else "—"})
         # statements of questions without wording are placeholders: re-infer their keys
         parts = [p for p in ((m["q"] or {}).get("parts") or []) if p.get("key") != "TEXT"] \
-            if m["q"] and clean(m["q"].get("stem")) else []
+            if has_text(m["q"]) else []
         for j, c in enumerate(it["cols"]["parts"]):
             resp = data.iloc[:, c].map(clean)
             p = parts[j] if j < len(parts) else None

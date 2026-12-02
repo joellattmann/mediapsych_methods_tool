@@ -50,9 +50,11 @@ def _qlabel(eq, i):
     return f"{i}. {eq['title'] or '(untitled)'}  ·  {qb.TYPE_LABEL[eq['type']]}  ·  {eq.get('points') or '?'} P"
 
 
-def _plabel(p, qi, j):
+def _plabel(p, qi, j, qtype="KPRIM"):
+    from tabs.archive import key_symbol
+    sym = p["key"] if p["key"] == "TEXT" or qtype == "FIB" else key_symbol(qtype, p["key"])
     t = re.sub(r"\s+", " ", p["text"])
-    return f"{qi}{'ABCDEFGHIJKLMNOPQRSTUVWXYZ'[j % 26]}{j // 26 or ''}  {p['key'] or '?'}  {t[:90]}{'…' if len(t) > 90 else ''}"
+    return f"{qi}{'ABCDEFGHIJKLMNOPQRSTUVWXYZ'[j % 26]}{j // 26 or ''}  {sym}  {t[:90]}{'…' if len(t) > 90 else ''}"
 
 
 SORT_CSS = """
@@ -99,7 +101,7 @@ def render(ctx):
     st.caption("Tick a question to add it to the exam, untick to remove it. Search with 🔍 at the top right of "
                "the table, sort by clicking a column header, click a Statements cell to see all statements.")
     in_exam = {e.get("src_qid") for e in gen if e.get("src_qid")}
-    table = display(view, ["title", "type", "topic", "statements", "keys_ok", "used_in", "planned_in"], bank)
+    table = display(view, ["title", "type", "used_in", "planned_in"], bank)
     table.insert(0, "In exam", pd.Series(view["qid"].isin(in_exam).values if len(view) else [], dtype=bool))
     edited = st.data_editor(table, hide_index=True, use_container_width=True, height=320,
                             key=f"gen_table_{st.session_state.get('gen_tver', 0)}", disabled=[c for c in table.columns if c != "In exam"],
@@ -155,7 +157,7 @@ def render(ctx):
                 qi = gen.index(e) + 1
                 items = []
                 for j, p in enumerate(e["parts"]):
-                    lab = _plabel(p, qi, j)
+                    lab = _plabel(p, qi, j, e["type"])
                     pool[lab] = p
                     items.append(lab)
                 containers.append({"header": _qlabel(e, qi), "items": items})

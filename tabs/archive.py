@@ -10,23 +10,84 @@ KEY_HELP = {"KPRIM": "+ = true, − = false", "SC": "1 = correct, 0 = wrong",
             "FIB": "TEXT = text segment; a number = gap worth that many points (answers separated by ;)"}
 
 
-def parts_editor(qtype, parts, key):
+CHOICE = ("KPRIM", "SC", "MC")
+
+
+def _is_correct(qtype, key):
+    """+ / positive points = correct, - / 0 / negative = wrong, '' = unknown (None)."""
+    key = qb.clean(key)
+    if key == "":
+        return None
+    if qtype == "KPRIM":
+        return key == "+"
+    n = qb.to_num(key)
+    return bool(n and n > 0)
+
+
+def _key_from(qtype, correct, old):
+    if correct is None or (isinstance(correct, float) and pd.isna(correct)):
+        return ""
+    if _is_correct(qtype, old) is not None and _is_correct(qtype, old) == bool(correct):
+        return qb.clean(old)  # unchanged: keep the original key (e.g. MC point values)
+    if qtype == "KPRIM":
+        return "+" if correct else "-"
+    if qtype == "SC":
+        return "1" if correct else "0"
+    return "1" if correct else "-1"
+
+
+def key_symbol(qtype, key):
+    """✅ / ❌ for display (export files keep + / -)."""
+    c = _is_correct(qtype, key)
+    return "?" if c is None else ("✅" if c else "❌")
+
+
+def parts_editor(qtype, parts, key, src_type=None):
     """Editable statements table. Returns list of part dicts."""
     if qtype == "ESSAY":
         st.caption("Essay questions have no statements.")
         return []
+    if qtype in CHOICE:
+        src = src_type if src_type in CHOICE else qtype  # read ticks with the type the keys were written for
+        parts = [p for p in parts if p.get("key") != "TEXT"]
+        df = pd.DataFrame([{"text": p.get("text", ""), "correct": _is_correct(src, p.get("key")),
+                            "key": p.get("key", ""), "pid": p.get("pid", "")} for p in parts],
+                          columns=["text", "correct", "key", "pid"])
+        df["correct"] = df["correct"].astype("boolean")
+        cfg = {"text": st.column_config.TextColumn("Statement" if qtype == "KPRIM" else "Option", width="large"),
+               "correct": st.column_config.CheckboxColumn("Correct", width="small",
+                                                          help="Ticked = correct / true. Empty = not known yet."),
+               "key": None, "pid": None}
+        fixed = qtype == "KPRIM" and len(df) == 4
+        out = st.data_editor(df, column_config=cfg, num_rows="fixed" if fixed else "dynamic", hide_index=True,
+                             use_container_width=True, key=key)
+        if not fixed:
+            st.caption("Add an option in the empty last row. To delete one, tick the box at the left of its "
+                       "row and click 🗑 at the top right of the table.")
+        rows = []
+        for r in out.to_dict("records"):
+            text = "" if r["text"] is None or (isinstance(r["text"], float) and pd.isna(r["text"])) else str(r["text"])
+            if not text.strip():
+                continue
+            corr = r["correct"]
+            corr = None if corr is None or corr is pd.NA or (isinstance(corr, float) and pd.isna(corr)) else bool(corr)
+            old = (r.get("key") or "") if src == qtype else ""
+            rows.append({"text": text, "key": _key_from(qtype, corr, old), "extra": "",
+                         "pid": r.get("pid") or ""})
+        return rows
     df = pd.DataFrame([{"text": p.get("text", ""), "key": p.get("key", ""), "extra": p.get("extra", ""),
                         "pid": p.get("pid", "")} for p in parts], columns=["text", "key", "extra", "pid"])
     cfg = {
-        "text": st.column_config.TextColumn("Statement / option" if qtype != "FIB" else "Text or answers",
-                                            width="large"),
-        "key": st.column_config.SelectboxColumn("Key", options=KEY_OPTIONS.get(qtype, ["+", "-"]),
+        "text": st.column_config.TextColumn("Text or answers", width="large"),
+        "key": st.column_config.SelectboxColumn("Kind", options=KEY_OPTIONS.get(qtype, ["TEXT", "1"]),
                                                 help=KEY_HELP.get(qtype), width="small"),
-        "extra": st.column_config.TextColumn("Gap length", width="small") if qtype == "FIB" else None,
+        "extra": st.column_config.TextColumn("Gap length", width="small"),
         "pid": None,
     }
     out = st.data_editor(df, column_config=cfg, num_rows="dynamic", hide_index=True,
                          use_container_width=True, key=key)
+    st.caption("TEXT rows are text, number rows are gaps (accepted answers separated by ;). Add a row in the "
+               "empty last row; to delete, tick the box at the left and click 🗑 at the top right.")
     return [r for r in out.fillna("").to_dict("records") if str(r["text"]).strip() or r["key"] == "TEXT"]
 
 
@@ -37,16 +98,54 @@ def question_form(q, key, new=False):
     qtype = c2.selectbox("Type", qb.TYPES, index=qb.TYPES.index(q["type"]) if q.get("type") in qb.TYPES else 0,
                          key=f"{key}_type", format_func=lambda t: qb.TYPE_LABEL[t])
     topic = c3.text_input("Topic / lecture", qb.clean(q.get("topic")), key=f"{key}_topic")
-    points = c4.text_input("Points", qb.clean(q.get("points")), key=f"{key}_points")
-    stem = st.text_area("Question text", qb.clean(q.get("stem")), key=f"{key}_stem", height=90)
+    type_changed = bool(q.get("type")) and qtype != q.get("type")
+    with c4.container(key=f"{key}_ptsbox{'_warn' if type_changed else ''}"):
+        points = st.text_input("Points", qb.clean(q.get("points")), key=f"{key}_points",
+                               help="Type changed: check whether the points still fit." if type_changed else None)
+        if type_changed:
+            st.markdown('<span class="pts-warn">Type changed: check points</span>', unsafe_allow_html=True)
+    parts_in = q.get("parts", []) or []
+    # short-answer Lückentext (one text, then gaps): edit the text as question text, the gaps as answers
+    simple_fib = qtype == "FIB" and all(p.get("key") != "TEXT" for p in parts_in[1:]) and \
+        (not parts_in or parts_in[0].get("key") == "TEXT" or q.get("type") != "FIB")
+    if simple_fib:
+        lead = qb.clean(parts_in[0]["text"]) if parts_in and parts_in[0].get("key") == "TEXT" else ""
+        stem_default = " ".join(x for x in (qb.clean(q.get("stem")), lead) if x)
+        gaps = [p for p in parts_in if p.get("key") != "TEXT"] if q.get("type") == "FIB" else []
+    else:
+        stem_default = qb.clean(q.get("stem"))
+    stem = st.text_area("Question text", stem_default, key=f"{key}_stem", height=90)
     fields = {"title": title, "type": qtype, "topic": topic, "points": points, "stem": stem}
     if qtype == "ESSAY":
         e1, e2 = st.columns(2)
         fields["min_len"] = e1.text_input("Min words", qb.clean(q.get("min_len")), key=f"{key}_min")
         fields["max_len"] = e2.text_input("Max words", qb.clean(q.get("max_len")), key=f"{key}_max")
-    fields["notes"] = st.text_input("Notes", qb.clean(q.get("notes")), key=f"{key}_notes")
-    parts = parts_editor(qtype, q.get("parts", []), key=f"{key}_parts")
+    if simple_fib:
+        parts = [{"text": stem, "key": "TEXT", "extra": ""}] + gap_editor(gaps, key=f"{key}_gaps")
+        fields["stem"] = ""  # OLAT keeps a Lückentext's text in its text element, not in the question field
+    else:
+        parts = parts_editor(qtype, parts_in, key=f"{key}_parts", src_type=q.get("type"))
     return fields, parts
+
+
+def gap_editor(gaps, key):
+    """Accepted answers of a short-answer Lückentext (one row per gap)."""
+    df = pd.DataFrame([{"answers": qb.clean(g.get("text")).replace(";", "; "), "points": qb.clean(g.get("key")) or "1",
+                        "length": qb.clean(g.get("extra")) or "30", "pid": g.get("pid", "")} for g in gaps]
+                      or [{"answers": "", "points": "1", "length": "30", "pid": ""}],
+                      columns=["answers", "points", "length", "pid"])
+    out = st.data_editor(df, hide_index=True, use_container_width=True, key=key, num_rows="fixed",
+                         column_config={"answers": st.column_config.TextColumn(
+                                            "Accepted answers (separate with ;)", width="large"),
+                                        "points": st.column_config.TextColumn("Points", width="small"),
+                                        "length": st.column_config.TextColumn("Gap length", width="small"),
+                                        "pid": None})
+    rows = []
+    for r in out.fillna("").to_dict("records"):
+        ans = ";".join(a.strip() for a in str(r["answers"]).split(";") if a.strip())
+        rows.append({"text": ans, "key": qb.clean(r["points"]) or "1", "extra": qb.clean(r["length"]),
+                     "pid": r.get("pid") or ""})
+    return rows
 
 
 LABELS = {"title": "Title", "type": "Type", "topic": "Topic", "points": "Points", "statements": "#",
@@ -59,7 +158,9 @@ def statement_lists(bank, qids):
     """qid -> ["+  statement text", ...] for the list column."""
     P = bank["Parts"]
     P = P[P["qid"].isin(set(qids)) & (P["key"] != "TEXT")].sort_values(["qid", "pos"])
-    return {q: [f"{k or '?'}  {t}" for k, t in zip(g["key"], g["text"])] for q, g in P.groupby("qid")}
+    types = bank["Questions"].set_index("qid")["type"].to_dict()
+    return {q: [f"{key_symbol(types.get(q), k)}  {t}" for k, t in zip(g["key"], g["text"])]
+            for q, g in P.groupby("qid")}
 
 
 STATEMENTS_COL = st.column_config.ListColumn("Statements (click to expand)", width="large")
@@ -124,8 +225,7 @@ def render(ctx):
     view = df.reset_index(drop=True)
     st.caption(f"{len(view)} question(s). Search with 🔍 at the top right of the table, sort by clicking a "
                "column header. Select a row to edit it.")
-    cols = ["title", "type", "topic", "points", "statements", "keys_ok", "used_in", "planned_in", "edited_by",
-            "edited_at", "created_by", "source"]
+    cols = ["title", "type", "points", "used_in", "planned_in", "edited_by", "edited_at", "created_by", "source"]
     sel = st.dataframe(display(view, cols, bank), hide_index=True, use_container_width=True, height=360,
                        on_select="rerun", selection_mode="single-row", key="arc_table",
                        column_config={"Title": st.column_config.TextColumn(width="medium"),
@@ -167,15 +267,18 @@ def edit_section(bank, qid, user):
         with st.expander("Usage history", expanded=False):
             qh = hist[hist["pid"].isna()][["exam", "status", "n", "mean", "max", "difficulty", "discrimination",
                                             "recorded_by", "recorded_at"]]
-            st.dataframe(qh.rename(columns={"exam": "Exam", "status": "Status", "mean": "Ø points", "max": "Max",
+            st.dataframe(qh.astype(object).where(qh.notna(), "").rename(columns={"exam": "Exam", "status": "Status", "mean": "Ø points", "max": "Max",
                                             "difficulty": "Difficulty", "discrimination": "Discrimination",
                                             "recorded_by": "Recorded by", "recorded_at": "Recorded at"}),
                          hide_index=True, use_container_width=True)
             ph = U[U["origin_pid"].isin([p["origin_pid"] for p in q["parts"]]) & (U["status"] == "used")]
             if not ph.empty:
                 txt = {p["origin_pid"]: p["text"][:70] for p in q["parts"]}
-                ph = ph.assign(statement=ph["origin_pid"].map(txt))[["statement", "exam", "n", "pct_correct"]] \
-                       .rename(columns={"statement": "Statement", "exam": "Exam", "pct_correct": "% correct"})
+                ph = ph.assign(statement=ph["origin_pid"].map(txt))[["statement", "exam", "n", "pct_correct",
+                                                                     "discrimination"]] \
+                       .rename(columns={"statement": "Statement", "exam": "Exam", "pct_correct": "Share correct",
+                                        "discrimination": "Discrimination"})
+                ph = ph.astype(object).where(ph.notna(), "")
                 st.caption("Per statement (follows the statement across exams it was mixed into)")
                 st.dataframe(ph, hide_index=True, use_container_width=True)
 
@@ -185,16 +288,15 @@ def supply_section(bank, user):
     exams = qb.used_exams(bank)
     Q = bank["Questions"]
     U = bank["Usage"]
-    missing = {}
-    for ex in exams:
-        q = U[(U["exam"] == ex) & (U["status"] == "used") & U["pid"].isna()]["qid"]
-        missing[ex] = int((Q[Q["qid"].isin(q)]["stem"].map(qb.clean) == "").sum())
+    have_text, existing = qb.qids_with_text(bank), set(Q["qid"])
+    qu = U[(U["status"] == "used") & U["pid"].isna()]
+    missing = {ex: sum(1 for q in g["qid"].unique() if q in existing and q not in have_text)
+               for ex, g in qu.groupby("exam")}
     todo = [e for e in exams if missing[e]]
-    with st.expander(f"📝 Supply question texts for an exam" + (f" ({len(todo)} exam(s) without texts)" if todo else "")):
-        if not exams:
-            st.caption("No exams recorded yet. Upload an OLAT results export in the sidebar.")
-            return
-        ex = st.selectbox("Exam", todo or exams, key="sup_exam",
+    if not todo:  # every recorded exam has its question texts
+        return
+    with st.expander(f"📝 Supply question texts for an exam ({len(todo)} exam(s) without texts)"):
+        ex = st.selectbox("Exam", todo, key="sup_exam",
                           format_func=lambda e: f"{e} · {missing[e]} question(s) without text")
         f = st.file_uploader("Question file for this exam", type=["xlsx"], key="sup_file",
                              help="OLAT import-format file. The sheet that fits the exam best is used; "
@@ -227,7 +329,7 @@ def bin_section(bank, user):
         if B.empty:
             st.caption("Bin is empty.")
             return
-        st.dataframe(display(B, ["title", "type", "topic", "deleted_by", "deleted_at"])
+        st.dataframe(display(B, ["title", "type", "deleted_by", "deleted_at"])
                      .rename(columns={"deleted_by": "Deleted by", "deleted_at": "Deleted at"}),
                      hide_index=True, use_container_width=True)
         pick = st.selectbox("Restore", B["qid"], format_func=lambda q: B.loc[B["qid"] == q, "title"].iloc[0],

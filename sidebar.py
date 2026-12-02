@@ -123,8 +123,14 @@ def render():
             planned, link = label, f"planned:{label}"
             st.caption("Questions matched to the Exam Generator exam with this name.")
         matches = qb.match_items(qb.get_bank(), olat_items, wording, planned)
-        n_linked = sum(1 for m in matches if m["q"] and qb.clean(m["q"].get("stem")))
+        n_linked = sum(1 for m in matches if qb.has_text(m["q"]))
         st.caption(f"{n_linked} of {len(olat_items)} question(s) linked to question texts.")
+        with st.expander("Show matching"):
+            for it, m in zip(olat_items, matches):
+                if qb.has_text(m["q"]):
+                    st.caption(f"✅ {it['title']}  →  {m['via']}")
+                else:
+                    st.caption(f"⚪ {it['title']}  →  no question text (title only)")
 
         # add to archive: one click records the exam and downloads the updated archive
         sem_ok = validate_semester(sb_semester) if sb_semester.strip() else False
@@ -174,19 +180,21 @@ def render():
             nq = len(b["Questions"])
             st.caption(f"{nq} question(s) · {len(b['Parts'])} statement(s) · {len(b['Bin_Questions'])} in bin"
                        if nq else "Archive is empty (new archive).")
-            st.download_button("💾 Save archive.xlsx" + (" (unsaved changes)" if dirty else ""),
-                               data=qb.cached_xlsx(), file_name="archive.xlsx",
-                               type="primary" if dirty else "secondary", key="save_archive_sb",
-                               mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-                               on_click=lambda: st.session_state.update(archive_dirty=False),
-                               use_container_width=True)
+            if dirty:  # only needed for changes made after adding the exam (Archive tab, Generator, uploads)
+                st.download_button("💾 Save changes to archive.xlsx", data=qb.cached_xlsx(),
+                                   file_name="archive.xlsx", type="primary", key="save_archive_sb",
+                                   mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                                   on_click=lambda: st.session_state.update(archive_dirty=False),
+                                   use_container_width=True)
+            elif nq:
+                st.caption("✅ Archive saved.")
         # warn before closing the tab with unsaved changes
         components.html(
             "<script>try{window.parent.onbeforeunload=%s;}catch(e){}</script>"
             % ("function(e){e.preventDefault();e.returnValue='';return '';}" if dirty else "null"),
             height=0)
-    st.caption("The archive lives in this browser tab only. Save it after later changes (Archive tab, "
-               "Exam Generator).")
+    st.caption("The archive lives in this browser tab only. A save button appears here whenever there are "
+               "unsaved changes.")
     st.text_input("Your name (optional)", key="editor_name", placeholder="e.g. Max Mustermann",
                   help="Stored with every archive change (created_by / edited_by). Empty = unknown.")
 
