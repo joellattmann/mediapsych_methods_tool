@@ -134,9 +134,10 @@ def render():
         placeholder="e.g. Digital Technology Use & Well-being",
         key="sb_exam_name",
     )
-    c_sem, c_type = st.columns([1, 1.15], vertical_alignment="bottom")
+    c_sem, c_type = st.columns([1, 1.15], vertical_alignment="top")
     sb_semester = c_sem.text_input("Semester", placeholder="e.g. fs26", key="sb_semester")
-    sb_exam_type = c_type.radio("Exam type", ["Main", "Repeat"], horizontal=True, key="sb_exam_type",
+    with c_type.container(key="sb_type_wrap"):  # pushed down so "Main" lines up with the top of the box
+        sb_exam_type = st.radio("Exam type", ["Main", "Repeat"], horizontal=True, key="sb_exam_type",
                                 label_visibility="collapsed")
     if sb_semester.strip() and not validate_semester(sb_semester):
         st.warning("Must be hs/fs + 2-digit year, e.g. fs26.")

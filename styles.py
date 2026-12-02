@@ -192,6 +192,7 @@ div[class*="st-key-gensec_"] { margin-top: 0.6rem; }
   section[data-testid="stMain"] { position: relative !important; width: 100% !important; height: auto !important;
     overflow: visible !important; }
 }
+div[class*="st-key-sb_type_wrap"] { margin-top: 1.8rem; }
 /* ── clickable question tables (archive / generator) ── */
 div[class*="_clickwrap"] { display: none !important; }
 .ctbl { overflow: auto; border: 1.5px solid #e2e8f0; border-radius: 10px; margin-bottom: 1rem; }
