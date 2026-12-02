@@ -24,114 +24,122 @@ def render(ctx):
     else:
         sub_grades, sub_items = st.tabs(["Grades", "Item analysis"])
         with sub_grades:
-            counts = results['grade'].value_counts().reindex(grades, fill_value=0)
-            def bin_label(i):
-                lo, hi = bins[i], bins[i + 1]
-                if lo == -np.inf: return f"<{int(hi)}%"
-                if hi == np.inf:  return f"≥{int(lo)}%"
-                return f"{int(lo)}–{int(hi)-1}%"
-            import plotly.graph_objects as go
-            n = len(results)
-            fail_count = int((results['grade'] < 4).sum())
-            pass_pct = round(100 * (n - fail_count) / n, 1) if n else 0
-            fail_pct = round(100 * fail_count / n, 1) if n else 0
-            x = list(range(len(grades)))
-            ticks = [f"<b>{g:g}</b><br><span style='color:#666666;font-size:11px'>{bin_label(i)}</span>"
-                     for i, g in enumerate(grades)]
-            share = [round(100 * c / n, 1) if n else 0 for c in counts.values]
-            fig = go.Figure(go.Bar(
-                x=x, y=counts.values,
-                marker=dict(color=["#dc3c3d" if g < 4 else "#257de0" for g in grades], cornerradius=4,
-                            line=dict(width=0)),
-                text=[str(int(c)) if c else "" for c in counts.values], textposition="outside",
-                textfont=dict(color="#111827", size=12), cliponaxis=False,
-                customdata=[[f"{g:g}", bin_label(i), share[i]] for i, g in enumerate(grades)],
-                hovertemplate="<b>Grade %{customdata[0]}</b> (%{customdata[1]})<br>"
-                              "%{y} student(s) · %{customdata[2]}%<extra></extra>"))
-            cut = grades.index(4) - 0.5
-            fig.add_vline(x=cut, line=dict(color="#c2c2c2", width=1.5, dash="dash"))
-            top = max(counts.values.max(), 1) * 1.18
-            fig.add_annotation(x=cut, y=top, text=f"← fail · {fail_count} ({fail_pct}%)", xanchor="right",
-                               showarrow=False, font=dict(color="#dc3c3d", size=12), xshift=-6)
-            fig.add_annotation(x=cut, y=top, text=f"pass · {n - fail_count} ({pass_pct}%) →", xanchor="left",
-                               showarrow=False, font=dict(color="#257de0", size=12), xshift=6)
-            fig.update_layout(
-                title=dict(text=f"Grade distribution (n = {n})", x=0, font=dict(size=16, color="#111827")),
-                plot_bgcolor="#ffffff", paper_bgcolor="#ffffff", bargap=0.28, height=430, showlegend=False,
-                margin=dict(l=10, r=10, t=60, b=10), font=dict(family="Inter, Segoe UI, sans-serif", color="#111827"),
-                hoverlabel=dict(bgcolor="#ffffff", bordercolor="#c2c2c2", font=dict(color="#111827")))
-            fig.update_xaxes(tickvals=x, ticktext=ticks, title=dict(text="Grade (% range)", font=dict(color="#666666")),
-                             showgrid=False, linecolor="#c2c2c2", fixedrange=True)
-            fig.update_yaxes(title=dict(text="Students", font=dict(color="#666666")), gridcolor="#e7e7e7",
-                             zeroline=False, rangemode="tozero", range=[0, top * 1.08], fixedrange=True,
-                             tickfont=dict(color="#666666"))
-            st.plotly_chart(fig, use_container_width=True, config={
-                "displaylogo": False, "displayModeBar": True,
-                "modeBarButtonsToRemove": ["zoom2d", "pan2d", "select2d", "lasso2d", "zoomIn2d", "zoomOut2d",
-                                           "autoScale2d", "resetScale2d"],
-                "toImageButtonOptions": {"format": "png", "filename": "grade_distribution", "scale": 3}})
-            names = results.rename(columns={"student_total": "Points", "percent_round": "Percent", "grade": "Grade"})
-            failing = names[names["Grade"] < 4].sort_values(["Grade", "Points"], ascending=[False, False])
-            st.write(f"**{len(failing)} student(s) currently failing:**")
-            html_table(with_name(failing[["Vorname", "Nachname", "Points", "Percent", "Grade"]]), grade_cols=("Grade",))
-
-            kp = results[results["disc_pt"] == 1].copy()
-            awarded = bool(ctx.award_kp)
-            cls, status = ("kp-ok", "Awarded") if awarded else ("kp-no", "Not awarded yet")
-            st.markdown(
-                '<style>div[data-testid="stMarkdownContainer"] span.kp-ok { color:#16a34a !important; }'
-                'div[data-testid="stMarkdownContainer"] span.kp-no { color:#dc2626 !important; }</style>'
-                f'<div style="display:flex;justify-content:space-between;align-items:baseline;">'
-                f'<span style="font-weight:700;">Kulanzpunkt Eligibility · {len(kp)} student(s)</span>'
-                f'<span class="{cls}" style="font-weight:700;">{status}</span></div>',
-                unsafe_allow_html=True)
-            if len(kp):
-                kp_tbl = pd.DataFrame({
-                    "Vorname": kp["Vorname"], "Nachname": kp["Nachname"],
-                    "Points before": kp["student_total"], "Points after": kp["student_total"] + 1,
-                    "Grade before": kp["grade_before"], "Grade after": 4.0,
-                })
-                html_table(with_name(kp_tbl), grade_cols=("Grade before", "Grade after"))
+            grades_view(ctx)
         with sub_items:
             item_analysis_view(ctx)
 
 
-def item_analysis_view(ctx):
+def grades_view(ctx, key=""):
+    """Grade distribution plot, failing students and Kulanzpunkt table."""
+    bins, grades, results = ctx.bins, ctx.grades, ctx.results
+    counts = results['grade'].value_counts().reindex(grades, fill_value=0)
+    def bin_label(i):
+        lo, hi = bins[i], bins[i + 1]
+        if lo == -np.inf: return f"<{int(hi)}%"
+        if hi == np.inf:  return f"≥{int(lo)}%"
+        return f"{int(lo)}–{int(hi)-1}%"
+    import plotly.graph_objects as go
+    n = len(results)
+    fail_count = int((results['grade'] < 4).sum())
+    pass_pct = round(100 * (n - fail_count) / n, 1) if n else 0
+    fail_pct = round(100 * fail_count / n, 1) if n else 0
+    x = list(range(len(grades)))
+    ticks = [f"<b>{g:g}</b><br><span style='color:#666666;font-size:11px'>{bin_label(i)}</span>"
+             for i, g in enumerate(grades)]
+    share = [round(100 * c / n, 1) if n else 0 for c in counts.values]
+    fig = go.Figure(go.Bar(
+        x=x, y=counts.values,
+        marker=dict(color=["#dc3c3d" if g < 4 else "#257de0" for g in grades], cornerradius=4,
+                    line=dict(width=0)),
+        text=[str(int(c)) if c else "" for c in counts.values], textposition="outside",
+        textfont=dict(color="#111827", size=12), cliponaxis=False,
+        customdata=[[f"{g:g}", bin_label(i), share[i]] for i, g in enumerate(grades)],
+        hovertemplate="<b>Grade %{customdata[0]}</b> (%{customdata[1]})<br>"
+                      "%{y} student(s) · %{customdata[2]}%<extra></extra>"))
+    cut = grades.index(4) - 0.5
+    fig.add_vline(x=cut, line=dict(color="#c2c2c2", width=1.5, dash="dash"))
+    top = max(counts.values.max(), 1) * 1.18
+    fig.add_annotation(x=cut, y=top, text=f"← fail · {fail_count} ({fail_pct}%)", xanchor="right",
+                       showarrow=False, font=dict(color="#dc3c3d", size=12), xshift=-6)
+    fig.add_annotation(x=cut, y=top, text=f"pass · {n - fail_count} ({pass_pct}%) →", xanchor="left",
+                       showarrow=False, font=dict(color="#257de0", size=12), xshift=6)
+    fig.update_layout(
+        title=dict(text=f"Grade distribution (n = {n})", x=0, font=dict(size=16, color="#111827")),
+        plot_bgcolor="#ffffff", paper_bgcolor="#ffffff", bargap=0.28, height=430, showlegend=False,
+        margin=dict(l=10, r=10, t=60, b=10), font=dict(family="Inter, Segoe UI, sans-serif", color="#111827"),
+        hoverlabel=dict(bgcolor="#ffffff", bordercolor="#c2c2c2", font=dict(color="#111827")))
+    fig.update_xaxes(tickvals=x, ticktext=ticks, title=dict(text="Grade (% range)", font=dict(color="#666666")),
+                     showgrid=False, linecolor="#c2c2c2", fixedrange=True)
+    fig.update_yaxes(title=dict(text="Students", font=dict(color="#666666")), gridcolor="#e7e7e7",
+                     zeroline=False, rangemode="tozero", range=[0, top * 1.08], fixedrange=True,
+                     tickfont=dict(color="#666666"))
+    st.plotly_chart(fig, use_container_width=True, key=f"{key}grade_plot", config={
+        "displaylogo": False, "displayModeBar": True,
+        "modeBarButtonsToRemove": ["zoom2d", "pan2d", "select2d", "lasso2d", "zoomIn2d", "zoomOut2d",
+                                   "autoScale2d", "resetScale2d"],
+        "toImageButtonOptions": {"format": "png", "filename": "grade_distribution", "scale": 3}})
+    names = results.rename(columns={"student_total": "Points", "percent_round": "Percent", "grade": "Grade"})
+    failing = names[names["Grade"] < 4].sort_values(["Grade", "Points"], ascending=[False, False])
+    st.write(f"**{len(failing)} student(s) currently failing:**")
+    html_table(with_name(failing[["Vorname", "Nachname", "Points", "Percent", "Grade"]]), grade_cols=("Grade",))
+
+    kp = results[results["disc_pt"] == 1].copy()
+    awarded = bool(ctx.award_kp)
+    cls, status = ("kp-ok", "Awarded") if awarded else ("kp-no", "Not awarded yet")
+    st.markdown(
+        '<style>div[data-testid="stMarkdownContainer"] span.kp-ok { color:#16a34a !important; }'
+        'div[data-testid="stMarkdownContainer"] span.kp-no { color:#dc2626 !important; }</style>'
+        f'<div style="display:flex;justify-content:space-between;align-items:baseline;">'
+        f'<span style="font-weight:700;">Kulanzpunkt Eligibility · {len(kp)} student(s)</span>'
+        f'<span class="{cls}" style="font-weight:700;">{status}</span></div>',
+        unsafe_allow_html=True)
+    if len(kp):
+        kp_tbl = pd.DataFrame({
+            "Vorname": kp["Vorname"], "Nachname": kp["Nachname"],
+            "Points before": kp["student_total"], "Points after": kp["student_total"] + 1,
+            "Grade before": kp["grade_before"], "Grade after": 4.0,
+        })
+        html_table(with_name(kp_tbl), grade_cols=("Grade before", "Grade after"))
+
+
+def item_analysis_view(ctx, key=""):
     import qbank as qb
     if not ctx.olat_items:
         st.info("Upload the OLAT results export in the sidebar.")
         return
     ia = qb.item_analysis(ctx.olat_items, ctx.olat_data, ctx.matches)
-    st.caption("**Difficulty** = share of points achieved (questions) or share answered correctly (statements). "
+    st.caption("**Share correct** = share of points achieved (questions) or share answered correctly (statements). "
                "KPrim statements earn no points of their own (the question is scored as a whole), so they have "
                "no average points.")
     st.caption("**Discrimination** = correlation of the question/statement with the rest of the exam "
                "(total score without that question). Low or negative values mean strong students did not do "
                "better on it than weak students, so check the item. "
                "Statement answer keys come from the question texts; without them they are inferred from the scores.")
-    only_flagged = st.checkbox("Only items with discrimination < 0.2", key="ia_flag")
+    only_flagged = st.checkbox("Only items with discrimination < 0.2", key=f"{key}ia_flag")
     df = ia
     if only_flagged:
         df = df[df["r_it"].fillna(1) < 0.2]
     tbl = pd.DataFrame({
         "#": df["no"], "Section": df["section"], "Type": df["no"].map(ia[ia["level"] == "question"].set_index("no")["type"]),
-        "Item": [(f"<b>{_e(t)}</b>" if lv == "question" else f"&nbsp;&nbsp;&nbsp;↳ {_e(t)}")
+        "Item": [(f"<b>{_e(t)}</b>" if lv == "question" else f'<div style="padding-left:1.4em;text-indent:-1.1em;">↳ {_e(t)}</div>')
                                  for t, lv in zip(df["item"], df["level"])],
         "n": df["n"],
         "Ø": df["mean"], "Max": df["max"],
-        "Difficulty": df["p"], "Discrimination": df["r_it"],
+        "Share correct": df["p"],
+        "Discrimination": df["r_it"].round(2).astype(object).where(df["r_it"].notna(), "–"),
     })
 
     def style(col, v):
-        if col == "Discrimination" and v is not None and not pd.isna(v):
+        if col == "Discrimination" and isinstance(v, (int, float)) and not pd.isna(v):
             return ("background:#fecaca;" if v < 0.1 else "background:#fef3c7;" if v < 0.2
                     else "background:#d1fae5;")
-        if col == "Difficulty" and v is not None and not pd.isna(v):
+        if col == "Share correct" and v is not None and not pd.isna(v):
             return "background:#fef3c7;" if (v < 0.2 or v > 0.95) else ""
         return ""
     html_table(tbl, html_cols=("Item",), cell_style=style, max_height=700,
                merge_by="#", merge_cols=("#", "Section", "Type"), widths={"Ø": "3.5rem", "n": "3rem", "Max": "3.5rem"})
-    st.caption("Colours: discrimination 🟥 < 0.1 · 🟨 < 0.2 · 🟩 ≥ 0.2; difficulty 🟨 very hard (< 0.2) or very easy (> 0.95).")
+    st.caption("Colours: discrimination 🟥 < 0.1 · 🟨 < 0.2 · 🟩 ≥ 0.2; share correct 🟨 very hard (< 0.2) or very easy (> 0.95).  \n"
+               "– = everyone answered the same, so discrimination can't be calculated.")
 
 
 def _e(t):

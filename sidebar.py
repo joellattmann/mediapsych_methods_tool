@@ -305,6 +305,18 @@ def render():
                     st.success(f"Awarded to {n_eligible} student(s).")
                 results['percent_kp'] = (100 / grading_max * results['student_total_kp']).round().astype(int)
 
+                # keep the graded exam in the archive (Exam & Item Archive › Exam archive)
+                _d = re.search(r"\d{4}-\d{2}-\d{2}", results_file.name)
+                _payload = {"results": results, "olat_items": olat_items, "olat_data": olat_data,
+                            "matches": matches, "bins": bins, "grades": grades, "award_kp": bool(award_kp),
+                            "grading_max": grading_max, "sections": sections}
+                try:
+                    if qb.save_exam(qb.get_bank(), label, _d.group(0) if _d else qb.now()[:10], _payload,
+                                    qb.editor_name()):
+                        qb.mark_dirty()
+                except Exception as e:
+                    st.warning(f"Could not store the graded exam in the archive: {e}")
+
             else:
                 st.warning("No points detected. Tick 'Override max points' and enter them.")
                 full_points = 0

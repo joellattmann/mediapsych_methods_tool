@@ -42,8 +42,11 @@ U_COLS = ["qid", "pid", "origin_pid", "exam", "status", "order", "olat_title",
           "n", "mean", "max", "pct_correct", "difficulty", "discrimination",
           "recorded_by", "recorded_at"]
 BIN_EXTRA = ["deleted_by", "deleted_at"]
+E_COLS = ["exam", "date", "n", "mean_grade", "pass_rate", "max_points", "kulanz", "saved_by", "saved_at", "sig"]
+ED_COLS = ["exam", "chunk", "data"]  # full graded results of an exam (JSON, split into Excel-sized chunks)
 SHEETS = {"Questions": Q_COLS, "Parts": P_COLS, "Usage": U_COLS,
-          "Bin_Questions": Q_COLS + BIN_EXTRA, "Bin_Parts": P_COLS + BIN_EXTRA}
+          "Bin_Questions": Q_COLS + BIN_EXTRA, "Bin_Parts": P_COLS + BIN_EXTRA,
+          "Exams": E_COLS, "Exam_Data": ED_COLS}
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -209,7 +212,7 @@ def bank_to_xlsx(bank):
     buf = io.BytesIO()
     with pd.ExcelWriter(buf, engine="openpyxl") as w:
         for name, cols in SHEETS.items():
-            df = bank[name]
+            df = bank.get(name, pd.DataFrame(columns=cols))
             df[[c for c in cols if c in df.columns]].to_excel(w, sheet_name=name, index=False)
     return buf.getvalue()
 
@@ -1213,3 +1216,80 @@ def validate(q):
     if t == "FIB" and not parts:
         w.append("no gaps")
     return w
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Exam archive: full graded results per exam, to reopen the analysis later
+# ─────────────────────────────────────────────────────────────────────────────
+
+_CHUNK = 30000  # Excel cells hold at most 32,767 characters
+
+
+def _jsonable(o):
+    if isinstance(o, (np.integer,)):
+        return int(o)
+    if isinstance(o, (np.floating,)):
+        return float(o)
+    if isinstance(o, (np.bool_,)):
+        return bool(o)
+    if isinstance(o, pd.DataFrame):
+        return {"__df__": o.to_json(orient="split", date_format="iso")}
+    return str(o)
+
+
+def _unjson(o):
+    if isinstance(o, dict):
+        if set(o) == {"__df__"}:
+            return pd.read_json(io.StringIO(o["__df__"]), orient="split", convert_dates=False)
+        return {k: _unjson(v) for k, v in o.items()}
+    if isinstance(o, list):
+        return [_unjson(v) for v in o]
+    return o
+
+
+def _sheet(bank, name):
+    if name not in bank:
+        bank[name] = pd.DataFrame(columns=SHEETS[name])
+    return bank[name]
+
+
+def save_exam(bank, exam, date, payload, user):
+    """Store/replace the graded results of an exam. Returns True if anything changed."""
+    import hashlib
+    import json
+    data = json.dumps(payload, default=_jsonable)
+    sig = hashlib.md5(data.encode()).hexdigest()
+    E = _sheet(bank, "Exams")
+    if ((E["exam"] == exam) & (E["sig"] == sig)).any():
+        return False
+    r = payload["results"]
+    n = len(r)
+    row = {"exam": exam, "date": date, "n": n,
+           "mean_grade": round(float(r["grade"].mean()), 2) if n else None,
+           "pass_rate": round(100 * float((r["grade"] >= 4).mean()), 1) if n else None,
+           "max_points": payload.get("grading_max"), "kulanz": "awarded" if payload.get("award_kp") else "",
+           "saved_by": user or "unknown", "saved_at": now(), "sig": sig}
+    bank["Exams"] = _append(E[E["exam"] != exam], [row], E_COLS)
+    D = _sheet(bank, "Exam_Data")
+    chunks = [{"exam": exam, "chunk": i, "data": data[j:j + _CHUNK]}
+              for i, j in enumerate(range(0, len(data), _CHUNK))]
+    bank["Exam_Data"] = _append(D[D["exam"] != exam], chunks, ED_COLS)
+    return True
+
+
+def load_exam(bank, exam):
+    """Payload dict stored by save_exam (results, olat_items, olat_data, matches, bins, grades, …)."""
+    import json
+    D = _sheet(bank, "Exam_Data")
+    d = D[D["exam"] == exam].copy()
+    if d.empty:
+        return None
+    d["chunk"] = pd.to_numeric(d["chunk"])
+    data = "".join(str(x) for x in d.sort_values("chunk")["data"])
+    return _unjson(json.loads(data))
+
+
+def delete_exam(bank, exam):
+    for name in ("Exams", "Exam_Data"):
+        df = _sheet(bank, name)
+        bank[name] = df[df["exam"] != exam].reset_index(drop=True)

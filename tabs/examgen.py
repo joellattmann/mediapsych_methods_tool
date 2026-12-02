@@ -9,7 +9,7 @@ import streamlit as st
 
 import qbank as qb
 from core import validate_semester
-from tabs.archive import question_form, overview_table, display, STATEMENTS_COL, QTEXT_COL, search_box, apply_search, count_label
+from tabs.archive import question_form, overview_table, display, STATEMENTS_COL, QTEXT_COL, TITLE_COL, USED_COL, ROW_H, search_box, apply_search, count_label
 
 try:
     from streamlit_sortables import sort_items
@@ -155,11 +155,11 @@ def render(ctx):
     in_exam = {e.get("src_qid") for e in gen if e.get("src_qid")}
     table = display(view, ["qtext", "type", "used_in", "title", "planned_in"], bank)
     table.insert(0, "In exam", pd.Series(view["qid"].isin(in_exam).values if len(view) else [], dtype=bool))
-    edited = st.data_editor(table, hide_index=True, use_container_width=True, height=320,
+    edited = st.data_editor(table, hide_index=True, use_container_width=True, height=400, row_height=ROW_H,
                             key=f"gen_table_{st.session_state.get('gen_tver', 0)}_{st.session_state.get('gen_search', '')}", disabled=[c for c in table.columns if c != "In exam"],
                             column_config={"In exam": st.column_config.CheckboxColumn(width="small"),
                                            "Question text": QTEXT_COL,
-                                           "Title": st.column_config.TextColumn(width="medium"),
+                                           "Title": TITLE_COL, "Used in": USED_COL, "Planned in": USED_COL,
                                            "Statements (click to expand)": STATEMENTS_COL,
                                            "Keys complete": st.column_config.CheckboxColumn(width="small"),
                                            "#": st.column_config.NumberColumn(width="small")})

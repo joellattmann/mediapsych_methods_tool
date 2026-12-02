@@ -170,8 +170,11 @@ def statement_lists(bank, qids):
             for q, g in P.groupby("qid")}
 
 
-STATEMENTS_COL = st.column_config.ListColumn("Statements (click to expand)", width="large")
-QTEXT_COL = st.column_config.TextColumn("Question text", width="large")
+STATEMENTS_COL = st.column_config.ListColumn("Statements (click to expand)", width=190)
+QTEXT_COL = st.column_config.TextColumn("Question text", width=640)
+TITLE_COL = st.column_config.TextColumn("Title", width=300)
+USED_COL = st.column_config.TextColumn(width=200)  # also used for "Planned in"
+ROW_H = 64  # room for two statement chips per row
 
 
 def display(df, cols, bank=None):
@@ -235,11 +238,69 @@ def overview_table(bank):
 
 
 def render(ctx):
+    sub_items, sub_exams = st.tabs(["Item archive", "Exam archive"])
+    with sub_items:
+        item_archive(ctx)
+    with sub_exams:
+        exam_archive(ctx)
+
+
+def exam_archive(ctx):
+    """All graded exams, newest first; select one to reopen its full analysis."""
+    from types import SimpleNamespace
+    from tabs import results as results_tab, students as students_tab
+    bank = qb.get_bank()
+    E = bank.get("Exams", pd.DataFrame(columns=qb.E_COLS))
+    st.caption("Every exam graded with this tool is stored here with its full results (incl. student names). "
+               "Select an exam to reopen its analysis.")
+    if E.empty:
+        st.info("No graded exams in the archive yet. Grade an exam (sidebar) and it appears here.")
+        return
+    view = E.sort_values(["date", "saved_at"], ascending=False).reset_index(drop=True)
+    tbl = pd.DataFrame({"Date": view["date"].astype(str), "Exam": view["exam"], "Students": view["n"],
+                        "Ø grade": view["mean_grade"],
+                        "Passed": view["pass_rate"].map(lambda v: "" if pd.isna(v) else f"{float(v):g}%"),
+                        "Max points": view["max_points"], "Kulanzpunkt": view["kulanz"].map(qb.clean),
+                        "Saved by": view["saved_by"].map(qb.clean),
+                        "Saved at": view["saved_at"].astype(str).str.replace("T", " ")})
+    st.markdown(f'<div style="text-align:right;font-size:0.8rem;color:#6b7280;margin-bottom:0.1rem;">'
+                f'{len(view)} exam{"s" if len(view) != 1 else ""}</div>', unsafe_allow_html=True)
+    sel = st.dataframe(tbl, hide_index=True, use_container_width=True, on_select="rerun",
+                       selection_mode="single-row", key="exam_arc_table",
+                       column_config={"Exam": st.column_config.TextColumn(width="large")})
+    rows = sel.selection.rows if sel and sel.selection else []
+    if rows:
+        st.session_state["exam_arc_selected"] = view.loc[rows[0], "exam"]
+    exam = st.session_state.get("exam_arc_selected")
+    if not exam or exam not in set(view["exam"]):
+        return
+    payload = qb.load_exam(bank, exam)
+    h_l, h_r = st.columns([6, 1], vertical_alignment="center")
+    h_l.markdown(f"#### {exam}")
+    if h_r.button("🗑️ Delete", key="exam_arc_del", help="Removes this exam's stored results from the archive.",
+                  use_container_width=True):
+        qb.delete_exam(bank, exam)
+        qb.mark_dirty()
+        st.session_state.pop("exam_arc_selected", None)
+        st.rerun()
+    if payload is None:
+        st.warning("No stored results for this exam.")
+        return
+    x = SimpleNamespace(**payload)
+    t1, t2, t3 = st.tabs(["Grades", "Item analysis", "Student results"])
+    with t1:
+        results_tab.grades_view(x, key="exarc_")
+    with t2:
+        results_tab.item_analysis_view(x, key="exarc_")
+    with t3:
+        students_tab.students_view(x.results)
+
+
+def item_archive(ctx):
     bank = qb.get_bank()
     user = qb.editor_name()
-    st.subheader("Exam Archive")
     st.caption("Every question you upload or build ends up here. "
-               "Deleted questions go to the bin and can be restored. Save the archive from the sidebar.")
+               "Deleted questions go to the bin and can be restored.")
 
     with st.expander("➕ Add question manually"):
         nk = st.session_state.setdefault("new_q_counter", 0)
@@ -269,10 +330,10 @@ def render(ctx):
     view = apply_search(df, bank, term).reset_index(drop=True)
     count_label(len(view), len(df))
     cols = ["qtext", "type", "points", "used_in", "title", "planned_in", "edited_by", "edited_at", "created_by", "source"]
-    sel = st.dataframe(display(view, cols, bank), hide_index=True, use_container_width=True, height=360,
+    sel = st.dataframe(display(view, cols, bank), hide_index=True, use_container_width=True, height=440, row_height=ROW_H,
                        on_select="rerun", selection_mode="single-row", key=f"arc_table_{term}",
                        column_config={"Question text": QTEXT_COL,
-                                      "Title": st.column_config.TextColumn(width="medium"),
+                                      "Title": TITLE_COL, "Used in": USED_COL, "Planned in": USED_COL,
                                       "Statements (click to expand)": STATEMENTS_COL,
                                       "Keys complete": st.column_config.CheckboxColumn(width="small"),
                                       "#": st.column_config.NumberColumn(width="small")})
@@ -330,7 +391,7 @@ def edit_section(bank, qid, user):
             qh = hist[hist["pid"].isna()][["exam", "status", "n", "mean", "max", "difficulty", "discrimination",
                                             "recorded_by", "recorded_at"]]
             st.dataframe(qh.astype(object).where(qh.notna(), "").rename(columns={"exam": "Exam", "status": "Status", "mean": "Ø points", "max": "Max",
-                                            "difficulty": "Difficulty", "discrimination": "Discrimination",
+                                            "difficulty": "Share correct", "discrimination": "Discrimination",
                                             "recorded_by": "Recorded by", "recorded_at": "Recorded at"}),
                          hide_index=True, use_container_width=True)
             ph = U[U["origin_pid"].isin([p["origin_pid"] for p in q["parts"]]) & (U["status"] == "used")]
