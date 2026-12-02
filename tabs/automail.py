@@ -43,7 +43,7 @@ def render(ctx):
         # ── Email text (generated from the sidebar, fully editable) ──────────
         ex_name = (ctx.sb_exam_name or "").strip()
         semester = (ctx.sb_semester or "").strip().upper()
-        total_points = full_points
+        total_points = ctx.grading_max or full_points  # the points that count as 100 % (override in the sidebar)
         parts_txt = []
         for sec in sections:
             n = len(EXAM[sec])

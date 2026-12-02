@@ -132,8 +132,9 @@ div[class*="st-key-gen_order_wrap"] { display: none !important; }
 /* ── Buttons ─────────────────────────────────────────────────────────────── */
 .stButton > button { border-radius: 7px !important; font-size: 0.83rem !important; font-weight: 500 !important; padding: 0.38rem 1rem !important; border: 1.5px solid #e2e8f0 !important; background: #ffffff !important; color: #0f172a !important; transition: all 0.15s !important; box-shadow: 0 1px 2px rgba(0,0,0,0.06) !important; }
 .stButton > button:hover { background: #f8fafc !important; border-color: #94a3b8 !important; box-shadow: 0 2px 6px rgba(0,0,0,0.09) !important; }
-[data-testid="stDownloadButton"] > button { background: #f0fdf4 !important; border-color: #86efac !important; color: #166534 !important; }
-[data-testid="stDownloadButton"] > button:hover { background: #dcfce7 !important; }
+/* download buttons look like the other buttons (zero specificity, so sidebar / floating-button rules still win) */
+:where(.stDownloadButton > button[data-testid="stBaseButton-secondary"]) { border-radius: 7px !important; font-size: 0.83rem !important; font-weight: 500 !important; padding: 0.38rem 1rem !important; border: 1.5px solid #e2e8f0 !important; background: #ffffff !important; color: #0f172a !important; box-shadow: 0 1px 2px rgba(0,0,0,0.06) !important; }
+:where(.stDownloadButton > button[data-testid="stBaseButton-secondary"]:hover) { background: #f8fafc !important; border-color: #94a3b8 !important; box-shadow: 0 2px 6px rgba(0,0,0,0.09) !important; }
 
 /* ── Inputs ──────────────────────────────────────────────────────────────── */
 .stTextInput input, .stNumberInput input, .stTextArea textarea { border-radius: 7px !important; border: 1.5px solid #e2e8f0 !important; font-size: 0.85rem !important; transition: border-color 0.15s !important; }

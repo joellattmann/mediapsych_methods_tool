@@ -14,7 +14,7 @@ import qbank as qb
 import streamlit.components.v1 as components
 from styles import _dept_b64, _uzh_b64
 
-EXPORT = ['label', 'olat_items', 'olat_data', 'matches', 'award_kp', 'sb_exam_name', 'sb_semester', 'EXAM', 'archive_dir_input', 'archive_ok', 'bins', 'emails', 'files_loaded', 'full_points', 'grades', 'maxpoints', 'results', 'sections', '_show_arc_status']
+EXPORT = ['label', 'olat_items', 'olat_data', 'matches', 'award_kp', 'sb_exam_name', 'sb_semester', 'EXAM', 'archive_dir_input', 'archive_ok', 'bins', 'emails', 'files_loaded', 'full_points', 'grading_max', 'grades', 'maxpoints', 'results', 'sections', '_show_arc_status']
 
 
 def render():
@@ -96,10 +96,9 @@ def render():
         if "error" in rep:
             st.error(f"{f.name}: {rep['error']}")
             continue
-        msg = f"{f.name}: {added} new, {merged} already in archive"
         if rep.get("skipped_types"):
-            msg += " · skipped unsupported types: " + ", ".join(f"{k} ({v})" for k, v in rep["skipped_types"].items())
-        st.caption("✅ " + msg)
+            st.caption(f"{f.name}: skipped unsupported types: "
+                       + ", ".join(f"{k} ({v})" for k, v in rep["skipped_types"].items()))
         for q in qs:
             if q.get("_sheet"):
                 wording_sheets.setdefault(f"{f.name} › {q['_sheet']}", []).append(q)
@@ -115,13 +114,11 @@ def render():
         best = qb.best_sheet(wording_sheets, [it["title"] for it in olat_items])
         if best:  # question file uploaded: use the sheet whose titles fit these results best
             wording, link = wording_sheets[best], f"file:{best}"
-            st.caption(f"Questions matched to: {best}")
         prev = st.session_state.get("recorded")
         was_planned = bool(prev and prev["sig"][:3] == (results_file.name, results_file.size, label)
                            and str(prev["sig"][3]).startswith("planned:"))
         if not wording and (was_planned or label in qb.planned_exams(qb.get_bank())):  # built with the Generator
             planned, link = label, f"planned:{label}"
-            st.caption("Questions matched to the Exam Generator exam with this name.")
         matches = qb.match_items(qb.get_bank(), olat_items, wording, planned)
         n_linked = sum(1 for m in matches if qb.has_text(m["q"]))
         st.caption(f"{n_linked} of {len(olat_items)} question(s) linked to question texts.")
@@ -158,13 +155,13 @@ def render():
                     st.session_state["archive_dirty"] = False
 
                 add_pending = True
-                st.download_button("📚 Add exam to archive & download", data=pv["xlsx"], file_name="archive.xlsx",
+                st.download_button("Add exam to archive & download", data=pv["xlsx"], file_name="archive.xlsx",
                                    type="primary", on_click=_commit, use_container_width=True, key="add_exam",
                                    mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
                 st.caption(f"Adds “{label}” to the archive and downloads the updated archive.xlsx. "
                            "Grading starts after this.")
         else:
-            st.caption("📚 Enter exam name and semester (section 2) to add this exam to the archive.")
+            st.caption("Enter exam name and semester (section 2) to add this exam to the archive.")
 
     _arc_status = st.empty()  # filled at end of script so it reflects this run's edits
 
@@ -176,9 +173,9 @@ def render():
             st.caption(f"{nq} question(s) · {len(b['Parts'])} statement(s) · {len(b['Bin_Questions'])} in bin"
                        if nq else "Archive is empty (new archive).")
             if dirty and not add_pending:  # later edits are saved with the round button (bottom right)
-                st.caption("🔵 Unsaved changes: download with the round button at the bottom right.")
+                st.caption("Unsaved changes: download with the round button at the bottom right.")
             elif nq and not dirty:
-                st.caption("✅ Archive saved.")
+                st.caption("Archive saved.")
         # warn before closing the tab with unsaved changes
         components.html(
             "<script>try{window.parent.onbeforeunload=%s;}catch(e){}</script>"
