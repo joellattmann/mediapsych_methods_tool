@@ -40,17 +40,6 @@ def render(ctx):
         def to_csv(df):
             return df.to_csv(index=False, encoding="utf-8-sig", quoting=csv.QUOTE_ALL).encode("utf-8-sig")
 
-        # ── Test emails ───────────────────────────────────────────────────────
-        st.markdown("#### Test emails")
-        st.caption("Up to 3 addresses. The example CSV sends the first students' results to these addresses, "
-                   "so you can check the mail before sending it to everyone.")
-        tcols = st.columns(3)
-        test_emails = [c.text_input(f"Test email {i+1}", key=f"test_email_{i}", placeholder="name@uzh.ch",
-                                    label_visibility="collapsed").strip() for i, c in enumerate(tcols)]
-        test_emails = [e for e in test_emails if e]
-        example_mails = results_export.head(len(test_emails)).copy()
-        example_mails["E-Mail"] = test_emails[:len(example_mails)]
-
         # ── Email text (generated from the sidebar, fully editable) ──────────
         ex_name = (ctx.sb_exam_name or "").strip()
         semester = (ctx.sb_semester or "").strip().upper()
@@ -79,7 +68,7 @@ def render(ctx):
         for sec in EXAM:
             slug = slugify(sec)
             lines += [f"{sec} (Total: {{{{{slug}}}}}/{maxpoints.get(sec, 0):g} Points)", ""]
-            lines += [f"\u2022 {q}: {{{{{slug}_{i}}}}} Points" for i, q in enumerate(EXAM[sec], 1)]
+            lines += [f"    \u2013 {q}: {{{{{slug}_{i}}}}} Points" for i, q in enumerate(EXAM[sec], 1)]
             lines.append("")
         lines += [
             "Discretionary Point awarded?", "{{disc_pt}}", "",
@@ -103,13 +92,25 @@ def render(ctx):
                    "keep the {{placeholders}}, Thunderbird fills them in per student.")
         raw_template = st.text_area("Email text", key="tb_text", height=700, label_visibility="collapsed")
 
+        # ── Test emails: a few real mails to yourself before sending to everyone ──
+        st.markdown("#### Test emails")
+        t1, t2 = st.columns([3, 1], vertical_alignment="bottom")
+        raw = t1.text_input("Test emails", key="test_emails", label_visibility="collapsed",
+                            placeholder="name@uzh.ch, other@uzh.ch, third@uzh.ch")
+        test_emails = [e.strip() for e in re.split(r"[,;\s]+", raw) if e.strip()][:3]
+        example_mails = results_export.head(len(test_emails)).copy()
+        example_mails["E-Mail"] = test_emails[:len(example_mails)]
+        t2.download_button(f"📥 Test mails ({len(example_mails)}) (.csv)", data=to_csv(example_mails),
+                           file_name="pruefungseinsicht_tblexample.csv", mime="text/csv",
+                           use_container_width=True, disabled=not test_emails,
+                           help=None if test_emails else "Enter at least one test email.")
+        st.caption("Up to 3 addresses, separated by commas. The test CSV sends the first students' results to "
+                   "these addresses, so you can check the mail before sending it to everyone.")
+
         # ── Downloads ─────────────────────────────────────────────────────────
-        d1, d2, d3 = st.columns(3)
+        st.markdown("#### Download")
+        d1, d2 = st.columns(2)
         d1.download_button("📥 Email template (.txt)", data=raw_template.encode("utf-8"),
                            file_name="thunderbird_template.txt", mime="text/plain", use_container_width=True)
         d2.download_button("📥 All results (.csv)", data=to_csv(results_export),
                            file_name="pruefungseinsicht_tbl.csv", mime="text/csv", use_container_width=True)
-        d3.download_button(f"📥 Test mails ({len(example_mails)}) (.csv)", data=to_csv(example_mails),
-                           file_name="pruefungseinsicht_tblexample.csv", mime="text/csv",
-                           use_container_width=True, disabled=not test_emails,
-                           help=None if test_emails else "Enter at least one test email above.")
