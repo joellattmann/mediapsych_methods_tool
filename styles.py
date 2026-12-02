@@ -193,6 +193,13 @@ div[class*="st-key-gensec_"] { margin-top: 0.6rem; }
     overflow: visible !important; }
 }
 div[class*="st-key-sb_type_wrap"] { margin-top: 1.8rem; }
+/* Main and Repeat on one line, centred on the semester box */
+div[class*="st-key-sb_type_wrap"] [role="radiogroup"] { flex-wrap: nowrap !important; row-gap: 0 !important;
+  column-gap: 0.6rem !important; }
+div[class*="st-key-sb_type_wrap"] [role="radiogroup"] label, div[class*="st-key-sb_type_wrap"] [role="radiogroup"] p {
+  white-space: nowrap !important; }
+div[class*="st-key-sb_type_wrap"] [role="radiogroup"] label { min-height: 0 !important; margin: 0 !important;
+  padding-top: 0 !important; padding-bottom: 0 !important; line-height: 1.15 !important; }
 /* ── clickable question tables (archive / generator) ── */
 div[class*="_clickwrap"] { display: none !important; }
 .ctbl { overflow: auto; border: 1.5px solid #e2e8f0; border-radius: 10px; margin-bottom: 1rem; }
