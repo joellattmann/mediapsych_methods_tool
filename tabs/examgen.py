@@ -86,41 +86,22 @@ def render(ctx):
     if Q.empty:
         st.info("Archive is empty. Load an archive or question files in the sidebar first, "
                 "or start with an empty question below.")
-        view = pd.DataFrame(columns=["qid", "title", "type", "topic", "statements", "used_in", "planned_in"])
+        view = pd.DataFrame(columns=["qid", "title", "type", "topic", "statements", "keys_ok", "used_in", "planned_in"])
     else:
         df = overview_table(bank)
-        f1, f2, f3, f4 = st.columns([2.2, 1.3, 1.3, 1.2])
-        search = f1.text_input("Search", key="gen_search")
-        types = f2.multiselect("Type", qb.TYPES, key="gen_types", format_func=lambda t: qb.TYPE_LABEL[t])
-        topics = f3.multiselect("Topic", sorted(df["topic"].dropna().astype(str).unique()), key="gen_topics")
-        status = f4.selectbox("Show", ["all", "never used", "used", "complete keys only"], key="gen_status")
-        m = pd.Series(True, index=df.index)
-        if search:
-            s = search.lower()
-            m &= df["title"].astype(str).str.lower().str.contains(s, regex=False) | \
-                 df["stem"].astype(str).str.lower().str.contains(s, regex=False)
-        if types:
-            m &= df["type"].isin(types)
-        if topics:
-            m &= df["topic"].astype(str).isin(topics)
-        if status == "never used":
-            m &= df["used_in"] == ""
-        elif status == "used":
-            m &= df["used_in"] != ""
-        elif status == "complete keys only":
-            m &= df["missing_keys"] == 0
-        view = df[m].reset_index(drop=True)
+        view = df.reset_index(drop=True)
 
-    st.caption("Tick a question to add it to the exam, untick to remove it. Click a Statements cell to see "
-               "all statements. Single statements can be edited, dropped or moved below.")
+    st.caption("Tick a question to add it to the exam, untick to remove it. Search with 🔍 at the top right of "
+               "the table, sort by clicking a column header, click a Statements cell to see all statements.")
     in_exam = {e.get("src_qid") for e in gen if e.get("src_qid")}
-    table = display(view, ["title", "type", "topic", "statements", "used_in", "planned_in"], bank)
+    table = display(view, ["title", "type", "topic", "statements", "keys_ok", "used_in", "planned_in"], bank)
     table.insert(0, "In exam", pd.Series(view["qid"].isin(in_exam).values if len(view) else [], dtype=bool))
     edited = st.data_editor(table, hide_index=True, use_container_width=True, height=320,
                             key=f"gen_table_{ver}", disabled=[c for c in table.columns if c != "In exam"],
                             column_config={"In exam": st.column_config.CheckboxColumn(width="small"),
                                            "Title": st.column_config.TextColumn(width="medium"),
                                            "Statements (click to expand)": STATEMENTS_COL,
+                                           "Keys complete": st.column_config.CheckboxColumn(width="small"),
                                            "#": st.column_config.NumberColumn(width="small")})
     if len(view):
         ticked = set(view.loc[edited["In exam"].values, "qid"])
@@ -152,9 +133,11 @@ def render(ctx):
 
     # ── 2. Arrange & edit ─────────────────────────────────────────────────────
     st.markdown("#### 2 · Arrange & edit")
-    if HAVE_SORT:
-        st.caption("Drag questions to reorder them. Open a question below to edit it. "
-                   "Turn on *Mix statements* to drag statements within or between questions.")
+    drag = HAVE_SORT and st.toggle("Drag to reorder & mix statements", key="gen_drag",
+                                   help="Shows the questions as drag-and-drop lists: reorder questions, and move "
+                                        "statements within or between questions.")
+    if drag:
+        st.caption("Drag questions to reorder them.")
         labels = [_qlabel(e, i) for i, e in enumerate(gen, 1)]
         new = sort_items(labels, direction="vertical", key=f"sort_q_{ver}", custom_style=SORT_CSS)
         if new != labels:
@@ -163,7 +146,7 @@ def render(ctx):
             _bump()
             st.rerun()
         movable = [e for e in gen if e["type"] != "ESSAY"]
-        if movable and st.toggle("Mix statements between questions", key="gen_mix"):
+        if movable:
             pool, containers = {}, []
             for e in movable:
                 qi = gen.index(e) + 1
@@ -173,6 +156,7 @@ def render(ctx):
                     pool[lab] = p
                     items.append(lab)
                 containers.append({"header": _qlabel(e, qi), "items": items})
+            st.caption("Drag statements within a question to reorder, or into another question to move them.")
             res = sort_items(containers, multi_containers=True, direction="vertical", key=f"sort_p_{ver}",
                              custom_style=SORT_CSS)
             if res != containers:
@@ -181,35 +165,32 @@ def render(ctx):
                 _bump()
                 st.rerun()
     else:
-        st.caption("Use ▲ ▼ in each question to reorder.")
-
-    for i, eq in enumerate(list(gen)):
-        warn = qb.validate(eq)
-        head = _qlabel(eq, i + 1) + (f"  ⚠️ {'; '.join(warn)}" if warn else "  ✅")
-        with st.expander(head, expanded=False):
-            fields, parts = question_form(eq, key=f"g_{eq['uid']}_{ver}")
-            prev = {p["pid"]: p for p in eq["parts"]}
-            eq.update(fields)
-            eq["parts"] = [{"pid": p.get("pid") or _uid(), "text": p["text"], "key": p["key"],
-                            "extra": p.get("extra", ""),
-                            "origin_pid": prev.get(p.get("pid"), {}).get("origin_pid"),
-                            "src_qid": prev.get(p.get("pid"), {}).get("src_qid")} for p in parts]
-            a1, a2, a3, _ = st.columns([0.5, 0.5, 1, 4])
-            if not HAVE_SORT:
-                if a1.button("▲", key=f"up_{eq['uid']}", disabled=i == 0):
-                    gen[i - 1], gen[i] = gen[i], gen[i - 1]
-                    _bump()
-                    st.rerun()
-                if a2.button("▼", key=f"dn_{eq['uid']}", disabled=i == len(gen) - 1):
-                    gen[i + 1], gen[i] = gen[i], gen[i + 1]
-                    _bump()
-                    st.rerun()
-            if a3.button("✖ Remove", key=f"rm_{eq['uid']}"):
+        st.caption("Open a question to edit it and its statements. ▲ ▼ move it, ✕ removes it.")
+        for i, eq in enumerate(list(gen)):
+            warn = qb.validate(eq)
+            head = _qlabel(eq, i + 1) + (f"  ⚠️ {'; '.join(warn)}" if warn else "  ✅")
+            c_exp, c_up, c_dn, c_rm = st.columns([13, 1, 1, 1], vertical_alignment="top", gap="small")
+            with c_exp.expander(head, expanded=False):
+                fields, parts = question_form(eq, key=f"g_{eq['uid']}_{ver}")
+                prev = {p["pid"]: p for p in eq["parts"]}
+                eq.update(fields)
+                eq["parts"] = [{"pid": p.get("pid") or _uid(), "text": p["text"], "key": p["key"],
+                                "extra": p.get("extra", ""),
+                                "origin_pid": prev.get(p.get("pid"), {}).get("origin_pid"),
+                                "src_qid": prev.get(p.get("pid"), {}).get("src_qid")} for p in parts]
+            if c_up.button("▲", key=f"up_{eq['uid']}", disabled=i == 0, help="Move up"):
+                gen[i - 1], gen[i] = gen[i], gen[i - 1]
+                _bump()
+                st.rerun()
+            if c_dn.button("▼", key=f"dn_{eq['uid']}", disabled=i == len(gen) - 1, help="Move down"):
+                gen[i + 1], gen[i] = gen[i], gen[i + 1]
+                _bump()
+                st.rerun()
+            if c_rm.button("✕", key=f"rm_{eq['uid']}", help="Remove from exam"):
                 gen.remove(eq)
                 _bump()
                 st.rerun()
-    c1, c2 = st.columns([1, 5])
-    if c1.button("Clear exam", key="gen_clear"):
+    if st.button("Clear exam", key="gen_clear"):
         st.session_state["gen"] = []
         _bump()
         st.rerun()

@@ -50,7 +50,7 @@ def question_form(q, key, new=False):
 
 
 LABELS = {"title": "Title", "type": "Type", "topic": "Topic", "points": "Points", "statements": "#",
-          "statement_list": "Statements (click to expand)",
+          "statement_list": "Statements (click to expand)", "keys_ok": "Keys complete",
           "used_in": "Used in", "planned_in": "Planned in", "edited_by": "Edited by", "edited_at": "Edited at",
           "created_by": "Created by", "source": "Source"}
 
@@ -87,6 +87,7 @@ def overview_table(bank):
     df = Q.copy()
     df["statements"] = df["qid"].map(nparts).fillna(0).astype(int)
     df["missing_keys"] = df["qid"].map(missing).fillna(0).astype(int)
+    df["keys_ok"] = (df["missing_keys"] == 0) & ((df["statements"] > 0) | df["type"].isin(["ESSAY"]))
     return df
 
 
@@ -120,36 +121,16 @@ def render(ctx):
         return
 
     df = overview_table(bank)
-    f1, f2, f3, f4 = st.columns([2.2, 1.3, 1.3, 1.2])
-    search = f1.text_input("Search title / text", key="arc_search")
-    types = f2.multiselect("Type", qb.TYPES, key="arc_types", format_func=lambda t: qb.TYPE_LABEL[t])
-    topics = f3.multiselect("Topic", sorted(df["topic"].dropna().astype(str).unique()), key="arc_topics")
-    status = f4.selectbox("Show", ["all", "never used", "used", "planned", "missing answer keys"], key="arc_status")
-    m = pd.Series(True, index=df.index)
-    if search:
-        s = search.lower()
-        m &= df["title"].astype(str).str.lower().str.contains(s, regex=False) | \
-             df["stem"].astype(str).str.lower().str.contains(s, regex=False)
-    if types:
-        m &= df["type"].isin(types)
-    if topics:
-        m &= df["topic"].astype(str).isin(topics)
-    if status == "never used":
-        m &= df["used_in"] == ""
-    elif status == "used":
-        m &= df["used_in"] != ""
-    elif status == "planned":
-        m &= df["planned_in"] != ""
-    elif status == "missing answer keys":
-        m &= df["missing_keys"] > 0
-    view = df[m].reset_index(drop=True)
-    st.caption(f"{len(view)} of {len(df)} question(s)")
-    cols = ["title", "type", "topic", "points", "statements", "used_in", "planned_in", "edited_by", "edited_at",
-            "created_by", "source"]
+    view = df.reset_index(drop=True)
+    st.caption(f"{len(view)} question(s). Search with 🔍 at the top right of the table, sort by clicking a "
+               "column header. Select a row to edit it.")
+    cols = ["title", "type", "topic", "points", "statements", "keys_ok", "used_in", "planned_in", "edited_by",
+            "edited_at", "created_by", "source"]
     sel = st.dataframe(display(view, cols, bank), hide_index=True, use_container_width=True, height=360,
                        on_select="rerun", selection_mode="single-row", key="arc_table",
                        column_config={"Title": st.column_config.TextColumn(width="medium"),
                                       "Statements (click to expand)": STATEMENTS_COL,
+                                      "Keys complete": st.column_config.CheckboxColumn(width="small"),
                                       "#": st.column_config.NumberColumn(width="small")})
     rows = sel.selection.rows if sel and sel.selection else []
     if rows:
