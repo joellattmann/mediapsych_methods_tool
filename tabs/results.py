@@ -110,7 +110,10 @@ def grades_view(ctx, key=""):
     names = results.rename(columns={"student_total": "Points", "percent_round": "Percent", "grade": "Grade"})
     failing = names[names["Grade"] < 4].sort_values(["Grade", "Points"], ascending=[False, False])
     st.write(f"**{len(failing)} student(s) currently failing:**")
-    html_table(with_name(failing[["Vorname", "Nachname", "Points", "Percent", "Grade"]]), grade_cols=("Grade",))
+    ft = failing[["Vorname", "Nachname", "Points", "Percent", "Grade"]].copy()
+    ft["Percent"] = ft["Percent"].map(lambda v: f"{v}%")
+    html_table(with_name(ft), grade_cols=("Grade",),
+               cell_style=lambda c, v: "text-align:right;" if c == "Percent" else "")
 
     kp = results[results["disc_pt"] == 1].copy()
     awarded = bool(ctx.award_kp)
@@ -154,7 +157,7 @@ def item_analysis_view(ctx, key=""):
                                  for t, lv in zip(df["item"], df["level"])],
         "n": df["n"],
         "Ø": df["mean"], "Max": df["max"],
-        "Share correct": df["p"],
+        "Share correct": df["p"].map(lambda v: "" if pd.isna(v) else f"{round(100 * v)}%"),
         "Discrimination": df["r_it"].round(2).astype(object).where(df["r_it"].notna(), "–"),
     })
 
@@ -162,13 +165,14 @@ def item_analysis_view(ctx, key=""):
         if col == "Discrimination" and isinstance(v, (int, float)) and not pd.isna(v):
             return ("background:#fecaca;" if v < 0.1 else "background:#fef3c7;" if v < 0.2
                     else "background:#d1fae5;")
-        if col == "Share correct" and v is not None and not pd.isna(v):
-            return "background:#fef3c7;" if (v < 0.2 or v > 0.95) else ""
+        if col == "Share correct" and v:
+            pct = float(str(v).rstrip("%"))
+            return "background:#fef3c7;text-align:right;" if (pct < 20 or pct > 95) else "text-align:right;"
         return ""
     html_table(tbl, html_cols=("Item",), cell_style=style, max_height=700,
                merge_by="#", merge_cols=("#", "Section", "Type"), widths={"Ø": "3.5rem", "n": "3rem", "Max": "3.5rem", "Section": "6rem", "Type": "4.5rem",
                        "Share correct": "6.5rem", "Discrimination": "7.5rem"})
-    st.caption("Colours: discrimination 🟥 < 0.1 · 🟨 < 0.2 · 🟩 ≥ 0.2; share correct 🟨 very hard (< 0.2) or very easy (> 0.95).  \n"
+    st.caption("Colours: discrimination 🟥 < 0.1 · 🟨 < 0.2 · 🟩 ≥ 0.2; share correct 🟨 very hard (< 20%) or very easy (> 95%).  \n"
                "– = everyone answered the same, so discrimination can't be calculated.")
 
 

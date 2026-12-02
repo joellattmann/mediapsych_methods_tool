@@ -134,6 +134,15 @@ def question_form(q, key, new=False):
         if type_changed:
             st.markdown('<span class="pts-warn">Type changed: check points</span>', unsafe_allow_html=True)
     parts_in = q.get("parts", []) or []
+    # remember each type's statements, so a quick switch to another type and back restores them
+    stash = st.session_state.setdefault(key.rsplit("_", 1)[0] + "_stash", {})
+    src_type = q.get("type")
+    if q.get("type"):
+        if parts_in or q.get("type") not in stash:
+            stash[q["type"]] = [dict(p) for p in parts_in]
+        if qtype != q["type"] and stash.get(qtype):
+            parts_in, src_type = [dict(p) for p in stash[qtype]], qtype
+            q = {**q, "type": qtype, "parts": parts_in}
     gap_q = qtype in qb.GAP_TYPES
     if gap_q:  # Lückentext: one text with {gap} markers, one row per gap below
         old_gap = q.get("type") in qb.GAP_TYPES
@@ -175,7 +184,7 @@ def question_form(q, key, new=False):
                     old_texts.remove(m)
         fields["stem"] = ""  # OLAT keeps a Lückentext's text in its text elements, not in the question field
     else:
-        parts = parts_editor(qtype, parts_in, key=f"{key}_parts", src_type=q.get("type"))
+        parts = parts_editor(qtype, parts_in, key=f"{key}_parts", src_type=src_type)
     return fields, parts
 
 
@@ -243,7 +252,7 @@ def gap_editor(gaps, key, q_points="", kind="FIB"):
     return rows
 
 
-LABELS = {"qtext": "Question text", "title": "Title", "type": "Type", "topic": "Topic", "points": "Points", "statements": "#",
+LABELS = {"version": "Version", "qtext": "Question text", "title": "Title", "type": "Type", "topic": "Topic", "points": "Points", "statements": "#",
           "statement_list": "Statements", "keys_ok": "Keys complete",
           "used_in": "Used in", "planned_in": "Planned in", "edited_by": "Edited by", "edited_at": "Edited at",
           "created_by": "Created by", "source": "Source"}
@@ -435,6 +444,8 @@ def overview_table(bank):
     df["statements"] = df["qid"].map(nparts).fillna(0).astype(int)
     df["missing_keys"] = df["qid"].map(missing).fillna(0).astype(int)
     df["keys_ok"] = (df["missing_keys"] == 0) & ((df["statements"] > 0) | df["type"].isin(["ESSAY"]))
+    vcol = df["version"] if "version" in df else pd.Series(None, index=df.index)
+    df["version"] = vcol.map(lambda v: f"v{int(qb.to_num(v))}" if qb.to_num(v) else "v1")
     # question text for the tables: the stem, or the lead text of a Lückentext
     lead = P[P["key"] == "TEXT"].sort_values(["qid", "pos"]).groupby("qid")["text"].first() if not P.empty else pd.Series(dtype=str)
     stem = df["stem"].map(qb.clean)
@@ -536,7 +547,8 @@ def item_archive(ctx):
                        "(bottom right) turns blue when there are new changes. After editing, download the archive file.")
     view = filter_row(apply_search(df, bank, term), "arc").reset_index(drop=True)
     count_label(len(view), len(df))
-    cols = ["qtext", "type", "points", "used_in", "title", "planned_in", "edited_by", "edited_at", "created_by", "source"]
+    cols = ["qtext", "type", "points", "version", "used_in", "title", "planned_in", "edited_by", "edited_at",
+            "created_by", "source"]
     shown = list(view["qid"])
     for clicked in table_clicks("arc_tbl"):
         if clicked != "*all*":
@@ -564,15 +576,17 @@ def _changed(q, fields, parts):
 
 def edit_section(bank, qid, user):
     q = qb.question_dict(bank, qid)
+    fam = qb.family_qids(bank, qid)
+    vno = qb.version_of(bank, qid)
     h_l, h_r = st.columns([6, 1], vertical_alignment="center")
     U = bank["Usage"]
     qu = U[(U["qid"] == qid) & (U["pid"].isna() | (U["pid"].astype(str) == ""))] if not U.empty else U
     exams = "; ".join(dict.fromkeys(qu.loc[qu["status"] == "used", "exam"].dropna().astype(str))) if not qu.empty else ""
     plan = "; ".join(dict.fromkeys(qu.loc[qu["status"] == "planned", "exam"].dropna().astype(str))) if not qu.empty else ""
     where = exams or (f"planned for {plan}" if plan else "not used in an exam yet")
-    h_l.markdown(f"#### Edit: {q['title'] or '(untitled)'} · <span style='color:#6b7280;font-weight:600;'>"
-                 f"{html.escape(where)}</span>", unsafe_allow_html=True)
-    if h_r.button("Delete", key=f"del_{qid}", help="Moves the question to the bin (restorable).",
+    h_l.markdown(f"#### Edit: {html.escape(q['title'] or '(untitled)')} · v{vno} · "
+                 f"<span style='color:#6b7280;font-weight:600;'>{html.escape(where)}</span>", unsafe_allow_html=True)
+    if h_r.button("Delete", key=f"del_{qid}", help="Moves this version to the bin (restorable).",
                   use_container_width=True):
         qb.delete_question(bank, qid, user)
         st.session_state.pop("arc_selected", None)
@@ -580,40 +594,68 @@ def edit_section(bank, qid, user):
     meta = f"created {q['created_at']} by {q['created_by']}"
     if q.get("edited_at"):
         meta += f" · last edited {q['edited_at']} by {q['edited_by']}"
-    if q.get("derived_from"):
-        meta += f" · derived from {q['derived_from']}"
+    if len(fam) > 1:
+        meta += " · versions: " + ", ".join(f"v{qb.version_of(bank, x)}" for x in fam)
     st.caption(meta)
     ver = st.session_state.setdefault(f"ver_{qid}", 0)
     fields, parts = question_form(q, key=f"e_{qid}_{ver}")
-    # autosave: any committed change (Enter, leaving a field, a table edit) is stored right away
     if _changed(q, fields, parts):
-        qb.update_question(bank, qid, fields, parts, user)
-        if any(not qb.clean(p["text"]) for p in parts) or any(p.get("pid") == "" for p in parts):
-            st.session_state[f"ver_{qid}"] = ver + 1  # rebuild the table after ✕ / new rows
-        st.session_state["arc_saved_at"] = (qid, qb.now()[11:16])
-        st.rerun()
-    saved = st.session_state.get("arc_saved_at")
-    st.caption("Changes are saved automatically." + (f" Saved {saved[1]}." if saved and saved[0] == qid else ""))
-    U = bank["Usage"]
-    hist = U[U["qid"] == qid]
+        st.caption("Unsaved changes. Overwrite this version, or keep it and save the edit as a new version "
+                   "(not used in any exam yet).")
+        b1, b2, _ = st.columns([1, 1, 2])
+        if b1.button("Overwrite", key=f"ow_{qid}", type="primary", use_container_width=True,
+                     help=f"Replace v{vno} with the edited question."):
+            qb.update_question(bank, qid, fields, parts, user)
+            st.session_state[f"ver_{qid}"] = ver + 1
+            st.session_state["arc_saved_at"] = (qid, qb.now()[11:16], f"v{vno} overwritten")
+            st.rerun()
+        if b2.button("Save as new version", key=f"nv_{qid}", type="primary", use_container_width=True,
+                     help="Keep this version as it is and add the edited question as the next version."):
+            nq = qb.new_version(bank, qid, fields, parts, user)
+            st.session_state[f"ver_{qid}"] = ver + 1  # the old version's editor starts clean again
+            st.session_state["arc_selected"] = nq
+            st.session_state["arc_saved_at"] = (nq, qb.now()[11:16], f"saved as v{qb.version_of(bank, nq)}")
+            st.rerun()
+    else:
+        saved = st.session_state.get("arc_saved_at")
+        st.caption("No unsaved changes." + (f" Last save: {saved[2]} ({saved[1]})." if saved and saved[0] == qid
+                                            and len(saved) > 2 else ""))
+
+    # usage history of all versions, filterable by version
+    vlabel = {x: f"v{qb.version_of(bank, x)}" for x in fam}
+    hist = U[U["qid"].isin(fam)] if not U.empty else U
     if not hist.empty:
         with st.expander("Usage history", expanded=False):
-            qh = hist[hist["pid"].isna()][["exam", "status", "n", "mean", "max", "difficulty", "discrimination",
-                                            "recorded_by", "recorded_at"]]
+            pick = st.selectbox("Version", ["All versions"] + [vlabel[x] for x in fam], key=f"hist_v_{qid}",
+                                label_visibility="collapsed") if len(fam) > 1 else "All versions"
+            sel = fam if pick == "All versions" else [x for x in fam if vlabel[x] == pick]
+            h = hist[hist["qid"].isin(sel)]
+            qh = h[h["pid"].isna()][["qid", "exam", "status", "n", "mean", "max", "difficulty", "discrimination",
+                                     "recorded_by", "recorded_at"]].copy()
+            qh.insert(0, "Version", qh.pop("qid").map(vlabel))
+            qh["difficulty"] = qh["difficulty"].map(_pct)
             st.dataframe(qh.astype(object).where(qh.notna(), "").rename(columns={"exam": "Exam", "status": "Status", "mean": "Ø points", "max": "Max",
                                             "difficulty": "Share correct", "discrimination": "Discrimination",
                                             "recorded_by": "Recorded by", "recorded_at": "Recorded at"}),
                          hide_index=True, use_container_width=True)
-            ph = U[U["origin_pid"].isin([p["origin_pid"] for p in q["parts"]]) & (U["status"] == "used")]
+            ph = U[U["origin_pid"].isin([p["origin_pid"] for p in q["parts"]]) & (U["status"] == "used")
+                   & U["qid"].isin(sel)]
             if not ph.empty:
                 txt = {p["origin_pid"]: p["text"][:70] for p in q["parts"]}
-                ph = ph.assign(statement=ph["origin_pid"].map(txt))[["statement", "exam", "n", "pct_correct",
-                                                                     "discrimination"]] \
+                ph = ph.assign(statement=ph["origin_pid"].map(txt), Version=ph["qid"].map(vlabel).fillna(""))[
+                    ["Version", "statement", "exam", "n", "pct_correct", "discrimination"]] \
                        .rename(columns={"statement": "Statement", "exam": "Exam", "pct_correct": "Share correct",
                                         "discrimination": "Discrimination"})
+                ph["Share correct"] = ph["Share correct"].map(_pct)
                 ph = ph.astype(object).where(ph.notna(), "")
-                st.caption("Per statement (follows the statement across exams it was mixed into)")
+                st.caption("Per statement (follows the statement across exams and versions)")
                 st.dataframe(ph, hide_index=True, use_container_width=True)
+
+
+def _pct(v):
+    """0.63 -> '63%' (empty if missing)."""
+    n = qb.to_num(v)
+    return None if n is None else f"{round(100 * n)}%"
 
 
 def supply_section(bank, user):

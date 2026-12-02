@@ -38,7 +38,7 @@ OLAT_TYPE = {"kprim": "KPRIM", "single choice": "SC", "sc": "SC", "multiple choi
 
 Q_COLS = ["qid", "type", "title", "stem", "points", "topic", "min_len", "max_len",
           "source", "legacy_id", "derived_from", "notes",
-          "created_by", "created_at", "edited_by", "edited_at", "used_in", "planned_in"]
+          "created_by", "created_at", "edited_by", "edited_at", "used_in", "planned_in", "family", "version"]
 P_COLS = ["pid", "qid", "pos", "text", "key", "extra", "origin_pid",
           "created_by", "created_at", "edited_by", "edited_at", "used_in"]
 U_COLS = ["qid", "pid", "origin_pid", "exam", "status", "order", "olat_title",
@@ -373,6 +373,58 @@ def update_question(bank, qid, fields, parts, user):
                               "edited_by": "", "edited_at": "", "used_in": ""})
     bank["Parts"] = _append(P[P["qid"] != qid].reset_index(drop=True), keep_rows, P_COLS)
     mark_dirty()
+
+
+def family_of(bank, qid):
+    """Id shared by all versions of a question (the first version's qid)."""
+    Q = bank["Questions"]
+    row = Q[Q["qid"] == qid]
+    f = clean(row["family"].iloc[0]) if len(row) and "family" in Q else ""
+    return f or qid
+
+
+def version_of(bank, qid):
+    Q = bank["Questions"]
+    row = Q[Q["qid"] == qid]
+    v = to_num(row["version"].iloc[0]) if len(row) and "version" in Q else None
+    return int(v) if v else 1
+
+
+def family_qids(bank, qid):
+    """All versions of the question (incl. itself), oldest first."""
+    Q = bank["Questions"]
+    f = family_of(bank, qid)
+    fam = Q[(Q["family"].map(clean) == f) | (Q["qid"] == f)] if "family" in Q else Q[Q["qid"] == qid]
+    return sorted(fam["qid"], key=lambda x: version_of(bank, x))
+
+
+def new_version(bank, qid, fields, parts, user):
+    """Save an edited question as a new version next to the original (which stays unchanged).
+    The new version starts without usage; its statements keep their origin, so their history stays linked."""
+    Q, P, ts = bank["Questions"], bank["Parts"], now()
+    f = family_of(bank, qid)
+    vmax = max(version_of(bank, x) for x in family_qids(bank, qid))
+    i = Q.index[Q["qid"] == qid][0]
+    if not clean(Q.at[i, "family"]):
+        Q.at[i, "family"], Q.at[i, "version"] = f, str(version_of(bank, qid))
+    row = {c: Q.at[i, c] for c in Q_COLS}
+    row.update({k: v for k, v in fields.items() if k in Q_COLS})
+    nq = new_id("q")
+    row.update({"qid": nq, "source": "new version", "derived_from": qid, "family": f, "version": str(vmax + 1),
+                "created_by": user, "created_at": ts, "edited_by": "", "edited_at": "", "used_in": "",
+                "planned_in": ""})
+    bank["Questions"] = _append(Q, [row], Q_COLS)
+    old = P[P["qid"] == qid].set_index("pid")
+    prow = []
+    for pos, p in enumerate(parts, start=1):
+        npid = new_id("p")
+        origin = old.at[p["pid"], "origin_pid"] if p.get("pid") in old.index else None
+        prow.append({"pid": npid, "qid": nq, "pos": pos, "text": clean(p.get("text")), "key": clean(p.get("key")),
+                     "extra": clean(p.get("extra")), "origin_pid": clean(origin) or npid, "created_by": user,
+                     "created_at": ts, "edited_by": "", "edited_at": "", "used_in": ""})
+    bank["Parts"] = _append(P, prow, P_COLS)
+    mark_dirty()
+    return nq
 
 
 def delete_question(bank, qid, user):
