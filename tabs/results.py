@@ -13,6 +13,34 @@ from core import *
 _msg = "Upload the OLAT results export and the email list in the sidebar to use this tab."
 
 
+INTRO_TABS = [
+    ("Overall Exam Results", "Grade distribution, failing students and Kulanzpunkt, plus an item analysis "
+                             "(share correct and discrimination per question and statement)."),
+    ("Student Results", "Points, percent and grade for every student."),
+    ("Automail & Thunderbird", "Editable results email (German or English) with placeholders, and the CSV files "
+                               "for Thunderbird's mail merge, including test mails to yourself."),
+    ("Item & Exam Archive", "All questions with their texts, answer keys and usage history, editable; and every "
+                            "graded exam, ready to reopen with its full analysis."),
+    ("Exam Generator", "Pick questions from the archive, arrange and edit them, and export an OLAT import file "
+                       "and Word files (questions and solutions)."),
+]
+
+
+def _intro():
+    """What the tool does, shown until an exam is loaded."""
+    rows = "".join(f'<div style="margin:0 0 0.9rem 0;"><div style="font-weight:700;">{t}</div>'
+                   f'<div style="color:#4b5563;">{d}</div></div>' for t, d in INTRO_TABS)
+    st.markdown(
+        '<div style="max-width:760px;margin:0.4rem 0 1.6rem 0;font-size:1rem;line-height:1.5;color:#111827;">'
+        '<div style="font-size:1.45rem;font-weight:700;margin-bottom:0.3rem;">'
+        '<a href="https://www.ikmz.uzh.ch/en/research/divisions/mediapsychology-and-methods.html" target="_blank" '
+        'style="color:#2563eb;text-decoration:none;">Media Psychology &amp; Methods</a>: '
+        'Exam Grading and Question Archive</div>'
+        '<div style="color:#6b7280;margin-bottom:1.2rem;">Start in the sidebar: link an archive (optional), '
+        'enter the exam details and upload the OLAT results export and the e-mail list.</div>'
+        + rows + '</div>', unsafe_allow_html=True)
+
+
 def render(ctx):
     bins = ctx.bins
     files_loaded = ctx.files_loaded
@@ -20,6 +48,7 @@ def render(ctx):
     results = ctx.results
 
     if not files_loaded:
+        _intro()
         st.info(_msg)
     else:
         sub_grades, sub_items = st.tabs(["Grades", "Item analysis"])
