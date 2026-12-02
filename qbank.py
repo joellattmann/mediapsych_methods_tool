@@ -1064,18 +1064,50 @@ def export_olat_xlsx(exam_questions):
     return buf.getvalue()
 
 
-DEFAULT_HINTS = {
-    "KPRIM": ("KPrim", "Kreuzen Sie zutreffende Antworten an. Es können zwischen null und vier der "
-                       "Antwortmöglichkeiten richtig sein."),
-    "SC": ("Single Choice", "Kreuzen Sie die eine zutreffende Antwort an."),
-    "MC": ("Multiple Choice", "Kreuzen Sie alle zutreffenden Antworten an."),
-    "FIB": ("Lückentext", "Füllen Sie die Lücken aus."),
-    "ESSAY": ("Offene Fragen", "Beantworten Sie die Fragen in ganzen Sätzen."),
+# section heading + instruction per question type and language (Word export, Bearbeitungshinweis)
+HINTS = {
+    "de": {
+        "KPRIM": ("KPrim Fragen", "Kreuzen Sie zutreffende Antworten an. Es können zwischen null und vier der "
+                                  "Antwortmöglichkeiten richtig sein. Bei Bedarf darf ein Wörterbuch verwendet werden."),
+        "SC": ("Single-Choice-Fragen", "Kreuzen Sie die eine zutreffende Antwort an. "
+                                       "Bei Bedarf darf ein Wörterbuch verwendet werden."),
+        "MC": ("Multiple-Choice-Fragen", "Kreuzen Sie alle zutreffenden Antworten an. "
+                                         "Bei Bedarf darf ein Wörterbuch verwendet werden."),
+        "FIB": ("Short-Answer-Fragen",
+                "Für jede Short-Answer-Frage darf genau ein Begriff eingesetzt werden. Als ein Begriff gelten:\n"
+                "• Fachausdrücke aus nur einem Wort, z. B. «chatbots».\n"
+                "• Fachausdrücke aus mehreren Wörtern, z. B. «regression model» oder «well-being» "
+                "(mit oder ohne Bindestrich).\n\n"
+                "Bei Bedarf darf ein Wörterbuch verwendet werden."),
+        "ESSAY": ("Essay-Fragen",
+                  "Pro Frage lässt sich jeder der vier Teilpunkte in einem Satz beantworten. Es sind keine "
+                  "150 Wörter erforderlich, um die volle Punktzahl zu erreichen. Seien Sie konzise!\n\n"
+                  "Bei Bedarf darf ein Wörterbuch verwendet werden."),
+    },
+    "en": {
+        "KPRIM": ("KPrim Questions", "Check the applicable answers. Between zero and four of the provided answer "
+                                     "options may be correct. If needed, you may consult a dictionary."),
+        "SC": ("Single Choice Questions", "Check the one correct answer. If needed, you may consult a dictionary."),
+        "MC": ("Multiple Choice Questions", "Check all applicable answers. "
+                                            "If needed, you may consult a dictionary."),
+        "FIB": ("Short Answer Questions",
+                "For each short answer question, exactly one term may be entered. One term is defined as:\n"
+                "• Technical terms consisting of a single word, e.g., \"chatbots\".\n"
+                "• Technical terms consisting of multiple words, e.g., \"regression model\" or \"well-being\" "
+                "(with or without a hyphen).\n\n"
+                "If needed, you may consult a dictionary."),
+        "ESSAY": ("Essay Questions",
+                  "Each of the four sub-points per essay question can be answered in one sentence. 150 words are "
+                  "not required to achieve full marks. Be concise!\n\n"
+                  "If needed, you may consult a dictionary."),
+    },
 }
+HINT_LABEL = {"de": "Bearbeitungshinweis:\xa0 ", "en": "Instructions: "}
+DEFAULT_HINTS = HINTS["de"]
 TEMPLATE_PATH = "templates/olat_word_template.docx"
 
 
-def export_docx(exam_title, exam_questions, solutions=False, hints=None):
+def export_docx(exam_title, exam_questions, solutions=False, hints=None, lang="de"):
     """Word file in the layout of OLAT's own Word export (question or solutions version)."""
     import docx
     from docx.oxml.ns import qn
@@ -1129,11 +1161,24 @@ def export_docx(exam_title, exam_questions, solutions=False, hints=None):
         t = q["type"]
         if t != current:
             current = t
-            head, hint = DEFAULT_HINTS[t]
-            head, hint = hints.get(t, (head, hint))
+            head, hint = hints.get(t, HINTS.get(lang, DEFAULT_HINTS)[t])
             para(P["section"], head)
+            lines = str(hint).split("\n")
             h = add(P["hint"])
-            set_runs(h, ["Bearbeitungshinweis:\xa0 ", hint])
+            set_runs(h, [HINT_LABEL.get(lang, HINT_LABEL["de"]), lines[0]])
+            for ln in lines[1:]:  # further lines: blank lines and "•" bullets, as in the instructions
+                e = add(P["hint"])
+                bullet = ln.lstrip().startswith(("•", "-"))
+                set_runs(e, ["", ("\u2022\u00a0" + ln.lstrip()[1:].strip()) if bullet else ln])
+                if bullet:
+                    pPr = e.find(qn("w:pPr"))
+                    if pPr is None:
+                        pPr = e.makeelement(qn("w:pPr"), {})
+                        e.insert(0, pPr)
+                    for old_ind in pPr.findall(qn("w:ind")):
+                        pPr.remove(old_ind)
+                    ind = pPr.makeelement(qn("w:ind"), {qn("w:left"): "720", qn("w:hanging"): "220"})
+                    pPr.append(ind)
         qh = add(P["qhead"])
         set_runs(qh, [q["title"], " ", f"({TYPE_LABEL[t]}) - {clean(q.get('points')) or '1'}"])
         if t == "FIB":
@@ -1258,7 +1303,9 @@ def save_exam(bank, exam, date, payload, user):
     import hashlib
     import json
     data = json.dumps(payload, default=_jsonable)
-    sig = hashlib.md5(data.encode()).hexdigest()
+    # signature over the grading only (not the linked question texts), so re-linking alone is no new version
+    core = {k: payload.get(k) for k in ("results", "bins", "award_kp", "grading_max", "sections")}
+    sig = hashlib.md5(json.dumps(core, default=_jsonable).encode()).hexdigest()
     E = _sheet(bank, "Exams")
     if ((E["exam"] == exam) & (E["sig"] == sig)).any():
         return False

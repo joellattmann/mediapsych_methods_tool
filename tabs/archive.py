@@ -83,7 +83,7 @@ def _choice_editor(qtype, parts, key, src_type=None):
                 continue  # empty new row
             old = (p.get("key") or "") if src == qtype else ""
             out.append({"text": text, "key": _key_from(qtype, corr, old), "extra": "", "pid": p.get("pid") or ""})
-        if not fixed and st.button("➕ Add " + label.lower(), key=f"{key}_add"):
+        if not fixed and st.button("Add " + label.lower(), key=f"{key}_add"):
             new_ids.append(f"n{len(new_ids)}_{qb.new_id('r')}")
             st.rerun()
     return out
@@ -158,21 +158,26 @@ def question_form(q, key, new=False):
 
 def gap_editor(gaps, key):
     """Accepted answers of a short-answer Lückentext (one row per gap)."""
-    df = pd.DataFrame([{"answers": qb.clean(g.get("text")).replace(";", "; "), "points": qb.clean(g.get("key")),
-                        "length": qb.clean(g.get("extra")), "pid": g.get("pid", "")} for g in gaps]
-                      or [{"answers": "", "points": "1", "length": "30", "pid": ""}],
-                      columns=["answers", "points", "length", "pid"])
-    out = st.data_editor(df, hide_index=True, use_container_width=True, key=key, num_rows="fixed",
-                         column_config={"answers": st.column_config.TextColumn(
-                                            "Accepted answers (separate with ;)", width="large"),
-                                        "points": st.column_config.TextColumn("Points", width="small"),
-                                        "length": st.column_config.TextColumn("Gap length", width="small"),
-                                        "pid": None})
+    gaps = gaps or [{"text": "", "key": "1", "extra": "30", "pid": ""}]
+    hdr = "<span style='font-size:0.9rem;font-weight:700;'>{}</span>"
     rows = []
-    for r in out.fillna("").to_dict("records"):
-        ans = ";".join(a.strip() for a in str(r["answers"]).split(";") if a.strip())
-        rows.append({"text": ans, "key": qb.clean(r["points"]) or "1", "extra": qb.clean(r["length"]),
-                     "pid": r.get("pid") or ""})
+    with st.container(border=True, key=f"{key}_gapbox"):
+        h1, h2, h3 = st.columns([8, 1.3, 1.3])
+        h1.markdown(hdr.format("Accepted answers (separate with ;)"), unsafe_allow_html=True)
+        h2.markdown(hdr.format("Points"), unsafe_allow_html=True)
+        h3.markdown(hdr.format("Gap length"), unsafe_allow_html=True)
+        for i, g in enumerate(gaps):
+            c1, c2, c3 = st.columns([8, 1.3, 1.3], vertical_alignment="top")
+            akey = f"{key}_a{i}"
+            ans0 = qb.clean(g.get("text")).replace(";", "; ")
+            ans = c1.text_area("Accepted answers", ans0, key=akey, label_visibility="collapsed",
+                               height=_text_height(st.session_state.get(akey, ans0)))
+            pts = c2.text_input("Points", qb.clean(g.get("key")) or "1", key=f"{key}_p{i}",
+                                label_visibility="collapsed")
+            ln = c3.text_input("Gap length", qb.clean(g.get("extra")), key=f"{key}_l{i}",
+                               label_visibility="collapsed")
+            rows.append({"text": ";".join(a.strip() for a in ans.split(";") if a.strip()),
+                         "key": qb.clean(pts) or "1", "extra": qb.clean(ln), "pid": g.get("pid") or ""})
     return rows
 
 
@@ -319,7 +324,7 @@ def search_box(key, label="Search", note=None):
     left, right = st.columns([2, 1], vertical_alignment="center")
     if note:
         left.caption(note)
-    return right.text_input(label, key=key, placeholder="🔍 Search",
+    return right.text_input(label, key=key, placeholder="Search",
                             label_visibility="collapsed").strip().lower()
 
 
@@ -414,7 +419,7 @@ def exam_archive(ctx):
     payload = qb.load_exam(bank, exam)
     h_l, h_r = st.columns([6, 1], vertical_alignment="center")
     h_l.markdown(f"#### {exam}")
-    if h_r.button("🗑️ Delete", key="exam_arc_del", help="Removes this exam's stored results from the archive.",
+    if h_r.button("Delete", key="exam_arc_del", help="Removes this exam's stored results from the archive.",
                   use_container_width=True):
         qb.delete_exam(bank, exam)
         qb.mark_dirty()
@@ -439,7 +444,7 @@ def item_archive(ctx):
     st.caption("Every question you upload or build ends up here. "
                "Deleted questions go to the bin and can be restored.")
 
-    with st.expander("➕ Add question manually"):
+    with st.expander("Add question manually"):
         nk = st.session_state.setdefault("new_q_counter", 0)
         fields, parts = question_form({"type": "KPRIM", "parts": [{"text": "", "key": ""} for _ in range(4)]},
                                       key=f"new{nk}", new=True)
@@ -502,7 +507,7 @@ def edit_section(bank, qid, user):
     where = exams or (f"planned for {plan}" if plan else "not used in an exam yet")
     h_l.markdown(f"#### Edit: {q['title'] or '(untitled)'} · <span style='color:#6b7280;font-weight:600;'>"
                  f"{html.escape(where)}</span>", unsafe_allow_html=True)
-    if h_r.button("🗑️ Delete", key=f"del_{qid}", help="Moves the question to the bin (restorable).",
+    if h_r.button("Delete", key=f"del_{qid}", help="Moves the question to the bin (restorable).",
                   use_container_width=True):
         qb.delete_question(bank, qid, user)
         st.session_state.pop("arc_selected", None)
@@ -558,7 +563,7 @@ def supply_section(bank, user):
     todo = [e for e in exams if missing[e]]
     if not todo:  # every recorded exam has its question texts
         return
-    with st.expander(f"📝 Supply question texts for an exam ({len(todo)} exam(s) without texts)"):
+    with st.expander(f"Supply question texts for an exam ({len(todo)} exam(s) without texts)"):
         ex = st.selectbox("Exam", todo, key="sup_exam",
                           format_func=lambda e: f"{e} · {missing[e]} question(s) without text")
         f = st.file_uploader("Question file for this exam", type=["xlsx"], key="sup_file",
@@ -588,7 +593,7 @@ def supply_section(bank, user):
 
 def bin_section(bank, user):
     B = bank["Bin_Questions"]
-    with st.expander(f"🗑️ Bin ({len(B)})"):
+    with st.expander(f"Bin ({len(B)})"):
         if B.empty:
             st.caption("Bin is empty.")
             return
@@ -597,6 +602,6 @@ def bin_section(bank, user):
                      hide_index=True, use_container_width=True)
         pick = st.selectbox("Restore", B["qid"], format_func=lambda q: B.loc[B["qid"] == q, "title"].iloc[0],
                             key="bin_pick")
-        if st.button("♻️ Restore question", key="bin_restore"):
+        if st.button("Restore question", key="bin_restore"):
             qb.restore_question(bank, pick, user)
             st.rerun()

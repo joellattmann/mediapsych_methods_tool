@@ -85,7 +85,7 @@ def render(ctx):
 
         h_l, h_r = st.columns([5, 1], vertical_alignment="center")
         h_l.markdown("#### Email text")
-        h_r.button("↺ Regenerate", key="tb_reset", use_container_width=True,
+        h_r.button("Regenerate", key="tb_reset", use_container_width=True,
                    help="Discard your edits and rebuild the text from the sidebar settings.",
                    on_click=lambda: st.session_state.update(tb_text=generated))
         st.caption("Generated from the exam, sections, points and grading in the sidebar. Edit freely; "
@@ -100,7 +100,7 @@ def render(ctx):
         test_emails = [e.strip() for e in re.split(r"[,;\s]+", raw) if e.strip()][:3]
         example_mails = results_export.head(len(test_emails)).copy()
         example_mails["E-Mail"] = test_emails[:len(example_mails)]
-        t2.download_button(f"📥 Test mails ({len(example_mails)}) (.csv)", data=to_csv(example_mails),
+        t2.download_button("Test mails (.csv)", data=to_csv(example_mails),
                            file_name="pruefungseinsicht_tblexample.csv", mime="text/csv",
                            use_container_width=True, disabled=not test_emails,
                            help=None if test_emails else "Enter at least one test email.")
@@ -110,7 +110,7 @@ def render(ctx):
         # ── Downloads ─────────────────────────────────────────────────────────
         st.markdown("#### Download")
         d1, d2 = st.columns(2)
-        d1.download_button("📥 Email template (.txt)", data=raw_template.encode("utf-8"),
+        d1.download_button("Email template (.txt)", data=raw_template.encode("utf-8"),
                            file_name="thunderbird_template.txt", mime="text/plain", use_container_width=True)
-        d2.download_button("📥 All results (.csv)", data=to_csv(results_export),
+        d2.download_button("All results (.csv)", data=to_csv(results_export),
                            file_name="pruefungseinsicht_tbl.csv", mime="text/csv", use_container_width=True)

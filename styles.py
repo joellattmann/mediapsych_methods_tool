@@ -173,6 +173,8 @@ div[class*="_stmts"] div[data-testid="stCheckbox"] label { width: auto !importan
 /* exam generator: questions indented under their section's Bearbeitungshinweis */
 div[class*="st-key-genq_"] { margin-left: 1.6rem; width: calc(100% - 1.6rem) !important; }
 div[class*="st-key-gensec_"] { margin-top: 0.6rem; }
+/* no link icon next to headings */
+[data-testid="stHeaderActionElements"], [data-testid="stHeadingWithActionElements"] a[href^="#"] { display: none !important; }
 /* ── clickable question tables (archive / generator) ── */
 div[class*="_clickwrap"] { display: none !important; }
 .ctbl { overflow: auto; border: 1.5px solid #e2e8f0; border-radius: 10px; margin-bottom: 1rem; }

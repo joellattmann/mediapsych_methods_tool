@@ -9,7 +9,7 @@ import streamlit as st
 
 import qbank as qb
 from core import validate_semester
-from tabs.archive import question_form, overview_table, display, table_clicks, click_table, filter_row, search_box, apply_search, count_label
+from tabs.archive import question_form, overview_table, display, table_clicks, click_table, filter_row, _text_height, search_box, apply_search, count_label
 
 try:
     from streamlit_sortables import sort_items
@@ -121,25 +121,30 @@ def _drag_script():
                     "</script>", height=0)
 
 
+def _lang():
+    return "en" if st.session_state.get("gen_lang") == "English" else "de"
+
+
 def _hint(t):
-    """(section name, Bearbeitungshinweis) for a question type, as edited in the arrange view."""
-    h, txt = st.session_state.get(f"hintval_{t}", qb.DEFAULT_HINTS[t])  # kept while the fields are hidden
-    return st.session_state.get(f"hint_h_{t}", h), st.session_state.get(f"hint_t_{t}", txt)
+    """(section heading, instruction) for a question type in the chosen language, as edited in Step 2."""
+    lang = _lang()
+    return st.session_state.get(f"hintval_{t}_{lang}", qb.HINTS[lang][t])
 
 
 def _section_header(t, editable=True):
-    """Section name + Bearbeitungshinweis shown above each block of questions of one type."""
+    """Section heading + instruction shown above each block of questions of one type (as in the Word file)."""
+    lang = _lang()
     h, txt = _hint(t)
+    label = "Instructions" if lang == "en" else "Bearbeitungshinweis"
     with st.container(key=f"gensec_{t}_{'e' if editable else uuid.uuid4().hex[:6]}"):
         if editable:
-            st.session_state.setdefault(f"hint_h_{t}", h)
-            st.session_state.setdefault(f"hint_t_{t}", txt)
-            c1, c2 = st.columns([1, 4])
-            c1.text_input("Section", key=f"hint_h_{t}")
-            c2.text_input("Bearbeitungshinweis", key=f"hint_t_{t}")
-            st.session_state[f"hintval_{t}"] = (st.session_state[f"hint_h_{t}"], st.session_state[f"hint_t_{t}"])
+            c1, c2 = st.columns([1, 3])
+            hk, tk = f"hint_h_{t}_{lang}", f"hint_t_{t}_{lang}"
+            h2 = c1.text_input("Section", h, key=hk)
+            t2 = c2.text_area(label, txt, key=tk, height=_text_height(st.session_state.get(tk, txt), 80))
+            st.session_state[f"hintval_{t}_{lang}"] = (h2, t2)  # kept while the fields are hidden
         else:
-            st.markdown(f"**{h}** · <span style='color:#6b7280;'>Bearbeitungshinweis: {txt}</span>",
+            st.markdown(f"**{h}** · <span style='color:#6b7280;'>{label}: see above</span>",
                         unsafe_allow_html=True)
 
 
@@ -150,10 +155,12 @@ def render(ctx):
     st.subheader("Exam Generator")
 
     # ── Exam info ─────────────────────────────────────────────────────────────
-    c1, c2, c3 = st.columns([3, 1, 1])
+    c1, c2, c3, c4 = st.columns([3, 1, 1, 1])
     name = c1.text_input("New exam name", key="gen_name", placeholder="e.g. Rezeptions- und Wirkungsforschung")
     sem = c2.text_input("Semester", key="gen_sem", placeholder="e.g. fs27")
     etype = c3.selectbox("Type", ["Main", "Repeat"], key="gen_type")
+    c4.selectbox("Language", ["Deutsch", "English"], key="gen_lang",
+                 help="Language of the section headings and instructions in the Word file.")
     sem_ok = validate_semester(sem) if sem.strip() else False
     if sem.strip() and not sem_ok:
         st.warning("Semester must be hs/fs + 2-digit year, e.g. fs27.")
@@ -201,7 +208,7 @@ def render(ctx):
                                   "src_qid": None} for _ in range(n)]})
         _bump()
 
-    with st.popover("➕ Empty question"):
+    with st.popover("Empty question"):
         st.caption("Add a new question written from scratch:")
         for t in qb.TYPES:
             st.button(qb.TYPE_LABEL[t], key=f"gen_empty_{t}", on_click=_add_empty, args=(t,),
@@ -262,7 +269,7 @@ def render(ctx):
                 _section_header(eq["type"], editable=eq["type"] not in shown_types)
                 shown_types.add(eq["type"])
             warn = qb.validate(eq)
-            head = _qlabel(eq, i + 1) + (f"  ⚠️ {'; '.join(warn)}" if warn else "  ✅")
+            head = _qlabel(eq, i + 1) + (f"  ⚠️ {'; '.join(warn)}" if warn else "")
             with st.container(key=f"genq_{eq['uid']}"):
                 with st.expander(head, expanded=False):
                     fields, parts = question_form(eq, key=f"g_{eq['uid']}_{ver}")
@@ -291,7 +298,8 @@ def render(ctx):
 
     # ── Export ────────────────────────────────────────────────────────────────
     st.markdown("##### Export")
-    title = f'Prüfung "{name.strip()}", {sem.strip().upper()}' if name.strip() else ""
+    title = (f'{"Exam" if _lang() == "en" else "Prüfung"} "{name.strip()}", {sem.strip().upper()}'
+             if name.strip() else "")
     hints = {t: _hint(t) for t in dict.fromkeys(e["type"] for e in gen)}
     ready = bool(name.strip()) and sem_ok
     if not ready:
@@ -306,13 +314,13 @@ def render(ctx):
     import zipfile
     wbuf = io.BytesIO()
     with zipfile.ZipFile(wbuf, "w", zipfile.ZIP_DEFLATED) as z:
-        z.writestr(f"{safe}.docx", qb.export_docx(title, gen, False, hints))
-        z.writestr(f"{safe}_responses.docx", qb.export_docx(title, gen, True, hints))
+        z.writestr(f"{safe}.docx", qb.export_docx(title, gen, False, hints, _lang()))
+        z.writestr(f"{safe}_responses.docx", qb.export_docx(title, gen, True, hints, _lang()))
     d1, d2 = st.columns(2)
-    d1.download_button("📥 OLAT import (.xlsx)", data=qb.export_olat_xlsx(gen), file_name=f"{safe}_OLAT_import.xlsx",
+    d1.download_button("OLAT import (.xlsx)", data=qb.export_olat_xlsx(gen), file_name=f"{safe}_OLAT_import.xlsx",
                        disabled=not ready, on_click=commit, use_container_width=True, type="primary",
                        mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
-    d2.download_button("📄 Word (questions + solutions)", data=wbuf.getvalue(), file_name=f"{safe}_Word.zip",
+    d2.download_button("Word (questions + solutions)", data=wbuf.getvalue(), file_name=f"{safe}_Word.zip",
                        disabled=not ready, on_click=commit, use_container_width=True, mime="application/zip",
                        help="A zip with both Word files: the exam and the version with solutions.")
     if st.session_state.get("gen_committed", (None,))[0] == label:

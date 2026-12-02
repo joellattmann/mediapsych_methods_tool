@@ -17,6 +17,78 @@ from styles import _dept_b64, _uzh_b64
 EXPORT = ['label', 'olat_items', 'olat_data', 'matches', 'award_kp', 'sb_exam_name', 'sb_semester', 'EXAM', 'archive_dir_input', 'archive_ok', 'bins', 'emails', 'files_loaded', 'full_points', 'grading_max', 'grades', 'maxpoints', 'results', 'sections', '_show_arc_status']
 
 
+GRADES = [1, 1.5, 2, 2.5, 3, 3.5, 4, 4.5, 5, 5.5, 6]
+DEFAULT_CUTS = [5, 15, 25, 35, 45, 55, 65, 75, 85, 95]
+TEST_USERS = {"testuser", "res-user"}
+
+
+def _detect_max(olat_items, olat_data, matches, sections, EXAM):
+    """Max points per section, detected from archive question points or the best score per question."""
+    per_item = qb.detect_max_points(olat_items, olat_data, matches)
+    detected = {s: 0.0 for s in sections}
+    counts = {s: 0 for s in sections}
+    for it, (p, _src) in zip(olat_items, per_item):
+        sec = it["section"] if it["section"] in detected else next(
+            (s for s in sections if it["title"] in EXAM[s]), None)
+        if sec:
+            detected[sec] += p
+            counts[sec] += 1
+    from_q = sum(1 for _, src in per_item if src == "question")
+    return detected, counts, from_q, len(per_item)
+
+
+def _grade(results, sections, grading_max, cuts, award_kp):
+    """Totals, percent, grade, Kulanzpunkt columns. `results` = OLAT rows (admin + section columns)."""
+    results = results.copy()
+    results[sections] = results[sections].fillna(0).astype(float)
+    results['student_total'] = results[sections].sum(axis=1)
+    results['percent'] = 100 / grading_max * results['student_total']
+    results['percent_round'] = results['percent'].round().astype(int)
+    results = results[~results['Vorname'].isin(TEST_USERS)].copy()
+    bins = [-np.inf] + list(cuts) + [np.inf]
+
+    def to_grade(points):
+        pct = (100 / grading_max * points).round().astype(int)
+        return pd.cut(pct, bins=bins, labels=GRADES, right=False).astype(float)
+
+    results['grade'] = to_grade(results['student_total'])
+    results['grade_before'] = results['grade']
+    results['disc_pt'] = ((results['grade'] < 4) & (to_grade(results['student_total'] + 1) >= 4)).astype(int)
+    results['student_total_kp'] = results['student_total']
+    if award_kp:
+        results.loc[results['disc_pt'] == 1, 'grade'] = 4.0
+        results['student_total_kp'] = results['student_total'] + results['disc_pt']
+    results['percent_kp'] = (100 / grading_max * results['student_total_kp']).round().astype(int)
+    return results, bins
+
+
+def _payload(results, olat_items, olat_data, matches, bins, award_kp, grading_max, sections):
+    return {"results": results, "olat_items": olat_items, "olat_data": olat_data, "matches": matches,
+            "bins": bins, "grades": GRADES, "award_kp": bool(award_kp), "grading_max": grading_max,
+            "sections": sections}
+
+
+def _exam_date(name):
+    d = re.search(r"\d{4}-\d{2}-\d{2}", name)
+    return d.group(0) if d else qb.now()[:10]
+
+
+def _default_graded(results_bytes, olat_items, olat_data, matches):
+    """The graded exam with the default settings (detected max points, default cutoffs, no Kulanzpunkt),
+    so 'Add exam to archive' already stores it. None if it cannot be graded yet."""
+    results_raw, EXAM = parse_olat(results_bytes)
+    sections = list(EXAM)
+    cols = ["Vorname", "Nachname", "Matrikelnummer"] + [c for s in sections for c in [s, *EXAM[s]]]
+    if any(c not in results_raw.columns for c in cols):
+        return None
+    detected, *_ = _detect_max(olat_items, olat_data, matches, sections, EXAM)
+    full = sum(detected.values())
+    if full <= 0:
+        return None
+    results, bins = _grade(results_raw[cols], sections, full, DEFAULT_CUTS, False)
+    return _payload(results, olat_items, olat_data, matches, bins, False, full, sections)
+
+
 def render():
     """Render the sidebar (call inside `with st.sidebar:`). Returns the values the tabs need."""
     # ── Logo row: dept left, UZH right ──────────────────────────────────────
@@ -142,6 +214,12 @@ def render():
                         qb.unrecord(nb, prev["label"], prev["created"], dirty=False)
                     rep = qb.record_results(nb, results_file.getvalue(), label, qb.editor_name(),
                                             wording=wording, planned=planned, dirty=False)
+                    try:
+                        _pl = _default_graded(results_file.getvalue(), olat_items, olat_data, matches)
+                        if _pl:
+                            qb.save_exam(nb, label, _exam_date(results_file.name), _pl, qb.editor_name())
+                    except Exception:
+                        pass  # grading is stored later from the sidebar settings
                     pv = {"key": pkey, "bank": nb, "rep": rep, "xlsx": qb.bank_to_xlsx(nb),
                           "sig": sig, "label": label}
                     st.session_state["_preview"] = pv
@@ -216,19 +294,10 @@ def render():
 
             # ── 4. Max points (detected) ──────────────────────────────────────
             st.subheader("4. Max points")
-            per_item = qb.detect_max_points(olat_items, olat_data, matches)
-            detected = {s: 0.0 for s in sections}
-            counts = {s: 0 for s in sections}
-            for it, (p, _src) in zip(olat_items, per_item):
-                sec = it["section"] if it["section"] in detected else next(
-                    (s for s in sections if it["title"] in EXAM[s]), None)
-                if sec:
-                    detected[sec] += p
-                    counts[sec] += 1
-            from_q = sum(1 for _, src in per_item if src == "question")
+            detected, counts, from_q, n_items = _detect_max(olat_items, olat_data, matches, sections, EXAM)
             for s in sections:
                 st.caption(f"{s}: {counts[s]} question(s) · {detected[s]:g} pts")
-            st.caption("Detected from " + ("question points in the archive" if from_q == len(per_item)
+            st.caption("Detected from " + ("question points in the archive" if from_q == n_items
                                            else "the highest score achieved per question"
                                            + (f" ({from_q} from archive)" if from_q else "")) + ".")
             override = st.checkbox("Override max points?", key="mp_override")
@@ -244,62 +313,37 @@ def render():
             st.write(f"**Total:** {full_points:g} pts · **Grading max:** {grading_max:g} pts")
 
             if full_points > 0:
-                exclude_names = {"testuser", "res-user"}
-                results[sections] = results[sections].fillna(0).astype(float)
-                results['student_total'] = results[sections].sum(axis=1)
-                results['percent'] = 100 / grading_max * results['student_total']
-                results['percent_round'] = results['percent'].round().astype(int)
-                results = results[~results['Vorname'].isin(exclude_names)].copy()
-
                 # ── 5. Grade cutoffs ──────────────────────────────────────────
                 st.subheader("5. Grade cutoffs")
-                grades = [1, 1.5, 2, 2.5, 3, 3.5, 4, 4.5, 5, 5.5, 6]
-                default_cuts = [5, 15, 25, 35, 45, 55, 65, 75, 85, 95]
-
+                grades = GRADES
                 use_default = st.checkbox("Use default cutoffs?", value=True)
                 if use_default:
-                    cuts = default_cuts
+                    cuts = DEFAULT_CUTS
                 else:
                     cuts_dict = {}
-                    for dv, g in zip(reversed(default_cuts), reversed(grades[1:])):
+                    for dv, g in zip(reversed(DEFAULT_CUTS), reversed(GRADES[1:])):
                         cuts_dict[g] = st.number_input(f"Grade {g}", value=float(dv), step=1.0, key=f"cut_{g}")
-                    cuts = [cuts_dict[g] for g in grades[1:]]
+                    cuts = [cuts_dict[g] for g in GRADES[1:]]
                     if cuts != sorted(cuts):
                         st.error("Cutoffs must be ascending.")
-                        cuts = default_cuts
-
-                bins = [-np.inf] + cuts + [np.inf]
-
-                def to_grade(points):
-                    pct = (100 / grading_max * points).round().astype(int)
-                    return pd.cut(pct, bins=bins, labels=grades, right=False).astype(float)
-
-                results['grade'] = to_grade(results['student_total'])
-                results['grade_before'] = results['grade']
+                        cuts = DEFAULT_CUTS
 
                 # ── 6. Kulanzpunkt ────────────────────────────────────────────
                 st.subheader("6. Kulanzpunkt (discretionary point)")
-                grade_dp = to_grade(results['student_total'] + 1)
-                results['disc_pt'] = ((results['grade'] < 4) & (grade_dp >= 4)).astype(int)
-                n_eligible = int(results['disc_pt'].sum())
+                graded, bins = _grade(results, sections, grading_max, cuts, False)
+                n_eligible = int(graded['disc_pt'].sum())
                 st.write(f"{n_eligible} student(s) eligible")
-
                 award_kp = st.checkbox(f"Award Kulanzpunkt ({n_eligible})?")
-                results['student_total_kp'] = results['student_total']
                 if award_kp:
-                    results.loc[results['disc_pt'] == 1, 'grade'] = 4.0
-                    results['student_total_kp'] = results['student_total'] + results['disc_pt']
+                    graded, bins = _grade(results, sections, grading_max, cuts, True)
                     st.success(f"Awarded to {n_eligible} student(s).")
-                results['percent_kp'] = (100 / grading_max * results['student_total_kp']).round().astype(int)
+                results = graded
 
-                # keep the graded exam in the archive (Exam & Item Archive › Exam archive)
-                _d = re.search(r"\d{4}-\d{2}-\d{2}", results_file.name)
-                _payload = {"results": results, "olat_items": olat_items, "olat_data": olat_data,
-                            "matches": matches, "bins": bins, "grades": grades, "award_kp": bool(award_kp),
-                            "grading_max": grading_max, "sections": sections}
+                # keep the graded exam in the archive (Item & Exam Archive › Exam archive)
                 try:
-                    if qb.save_exam(qb.get_bank(), label, _d.group(0) if _d else qb.now()[:10], _payload,
-                                    qb.editor_name()):
+                    if qb.save_exam(qb.get_bank(), label, _exam_date(results_file.name),
+                                    _payload(results, olat_items, olat_data, matches, bins, award_kp,
+                                             grading_max, sections), qb.editor_name()):
                         qb.mark_dirty()
                 except Exception as e:
                     st.warning(f"Could not store the graded exam in the archive: {e}")
