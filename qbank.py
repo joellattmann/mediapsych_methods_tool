@@ -1204,7 +1204,7 @@ def validate(q):
         if len(parts) != 4:
             w.append(f"KPrim needs 4 statements (has {len(parts)})")
         if any(p["key"] not in ("+", "-") for p in parts):
-            w.append("every statement needs + or -")
+            w.append("not every statement is marked correct / incorrect")
     if t == "SC":
         if sum(1 for p in parts if to_num(p["key"]) and to_num(p["key"]) > 0) != 1:
             w.append("SC needs exactly one correct option")

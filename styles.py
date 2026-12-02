@@ -88,14 +88,16 @@ section[data-testid="stSidebar"] > div:first-child { background: transparent !im
 [data-testid="stSidebar"] [data-testid="stDownloadButton"] > button[data-testid="stBaseButton-primary"] * { color: #ffffff !important; }
 
 /* ── Points field highlighted after a question-type change ── */
-div[class*="_ptsbox_warn"] input { border: 2px solid #dc2626 !important; background: #fef2f2 !important; }
+div[class*="_ptsbox_warn"] [data-baseweb="input"] { border: 2px solid #dc2626 !important; background: #fef2f2 !important; border-radius: 8px; }
+div[class*="_ptsbox_warn"] input { background: #fef2f2 !important; }
 div[class*="_ptsbox_warn"] span.pts-warn { color: #dc2626 !important; font-size: 0.72rem; font-weight: 600; }
 
 /* ── Plotly: always-visible download icon instead of the camera ── */
 .modebar-btn[data-title*="Download"] svg { display: none !important; }
-.modebar-btn[data-title*="Download"]::before { content: "download"; font-family: "Material Symbols Rounded";
-  font-size: 22px; line-height: 1; color: #4b5563; }
-.modebar-btn[data-title*="Download"]:hover::before { color: #111827; }
+.modebar-btn[data-title*="Download"] { width: 26px; height: 26px; display: inline-block !important;
+  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%234b5563' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 4v11M7 10l5 5 5-5M5 20h14'/%3E%3C/svg%3E") center / 22px no-repeat !important; opacity: 0.8; }
+.modebar-btn[data-title*="Download"]:hover { opacity: 1; }
+.js-plotly-plot .plotly .modebar { opacity: 1 !important; }
 .modebar { background: transparent !important; }
 
 /* exam question rows: ✕ overlaid at the right end of the expander bar */

@@ -9,7 +9,7 @@ import streamlit as st
 
 import qbank as qb
 from core import validate_semester
-from tabs.archive import question_form, overview_table, display, STATEMENTS_COL, search_box, apply_search, count_label
+from tabs.archive import question_form, overview_table, display, STATEMENTS_COL, QTEXT_COL, search_box, apply_search, count_label
 
 try:
     from streamlit_sortables import sort_items
@@ -145,7 +145,7 @@ def render(ctx):
     if Q.empty:
         st.info("Archive is empty. Load an archive or question files in the sidebar first, "
                 "or start with an empty question below.")
-        view = pd.DataFrame(columns=["qid", "title", "type", "topic", "statements", "keys_ok", "used_in", "planned_in"])
+        view = pd.DataFrame(columns=["qid", "qtext", "title", "type", "topic", "statements", "keys_ok", "used_in", "planned_in"])
     else:
         df = overview_table(bank)
         term = search_box("gen_search", note="Tick a question to add it to the exam, untick to remove it.")
@@ -153,11 +153,12 @@ def render(ctx):
 
     count_label(len(view), len(Q) if not Q.empty else None)
     in_exam = {e.get("src_qid") for e in gen if e.get("src_qid")}
-    table = display(view, ["title", "type", "used_in", "planned_in"], bank)
+    table = display(view, ["qtext", "type", "used_in", "title", "planned_in"], bank)
     table.insert(0, "In exam", pd.Series(view["qid"].isin(in_exam).values if len(view) else [], dtype=bool))
     edited = st.data_editor(table, hide_index=True, use_container_width=True, height=320,
                             key=f"gen_table_{st.session_state.get('gen_tver', 0)}_{st.session_state.get('gen_search', '')}", disabled=[c for c in table.columns if c != "In exam"],
                             column_config={"In exam": st.column_config.CheckboxColumn(width="small"),
+                                           "Question text": QTEXT_COL,
                                            "Title": st.column_config.TextColumn(width="medium"),
                                            "Statements (click to expand)": STATEMENTS_COL,
                                            "Keys complete": st.column_config.CheckboxColumn(width="small"),
@@ -256,8 +257,12 @@ def render(ctx):
     # ── Export ────────────────────────────────────────────────────────────────
     st.markdown("##### Export")
     total = sum(qb.to_num(e.get("points")) or 0 for e in gen)
-    n_warn = sum(1 for e in gen if qb.validate(e))
-    st.write(f"**{len(gen)} questions · {total:g} points**" + (f" · ⚠️ {n_warn} with warnings" if n_warn else ""))
+    warns = [(i, e, qb.validate(e)) for i, e in enumerate(gen, 1)]
+    warns = [w for w in warns if w[2]]
+    st.write(f"**{len(gen)} questions · {total:g} points**" + (f" · ⚠️ {len(warns)} with warnings" if warns else ""))
+    if warns:
+        st.warning("Check before exporting:\n" + "\n".join(
+            f"- **{i}. {qb.clean(e.get('title')) or '(untitled)'}**: {', '.join(w)}" for i, e, w in warns))
     title = st.text_input("Title in Word file", key="gen_doc_title",
                           value=f'Prüfung "{name}", {sem.upper()}' if name else "")
     hints = {}

@@ -50,15 +50,13 @@ def parts_editor(qtype, parts, key, src_type=None):
     if qtype in CHOICE:
         src = src_type if src_type in CHOICE else qtype  # read ticks with the type the keys were written for
         parts = [p for p in parts if p.get("key") != "TEXT"]
-        df = pd.DataFrame([{"text": p.get("text", ""), "correct": _is_correct(src, p.get("key")), "clear": False,
+        df = pd.DataFrame([{"text": p.get("text", ""), "correct": _is_correct(src, p.get("key")),
                             "key": p.get("key", ""), "pid": p.get("pid", "")} for p in parts],
-                          columns=["text", "correct", "clear", "key", "pid"])
+                          columns=["text", "correct", "key", "pid"])
         df["correct"] = df["correct"].astype("boolean")
-        df["clear"] = df["clear"].astype(bool)
         cfg = {"text": st.column_config.TextColumn("Statement" if qtype == "KPRIM" else "Option", width="large"),
                "correct": st.column_config.CheckboxColumn("Correct", width=80,
                                                           help="Ticked = correct / true. Empty = not known yet."),
-               "clear": st.column_config.CheckboxColumn("✕", width=44, help="Tick to empty this statement."),
                "key": None, "pid": None}
         fixed = qtype == "KPRIM" and len(df) == 4
         out = st.data_editor(df, column_config=cfg, num_rows="fixed" if fixed else "dynamic", hide_index=True,
@@ -69,9 +67,6 @@ def parts_editor(qtype, parts, key, src_type=None):
         rows = []
         for r in out.to_dict("records"):
             text = "" if r["text"] is None or (isinstance(r["text"], float) and pd.isna(r["text"])) else str(r["text"])
-            if r.get("clear") is True:  # ✕ ticked: empty the statement, keep the row
-                rows.append({"text": "", "key": "", "extra": "", "pid": r.get("pid") or ""})
-                continue
             if not text.strip() and not r.get("pid"):
                 continue  # untouched new row
             corr = r["correct"]
@@ -103,10 +98,17 @@ def question_form(q, key, new=False):
     qtype = c2.selectbox("Type", qb.TYPES, index=qb.TYPES.index(q["type"]) if q.get("type") in qb.TYPES else 0,
                          key=f"{key}_type", format_func=lambda t: qb.TYPE_LABEL[t])
     topic = qb.clean(q.get("topic"))  # kept in the archive, not shown
-    type_changed = bool(q.get("type")) and qtype != q.get("type")
+    # remember a type change until the points are edited (autosave stores the new type at once)
+    flag = key.rsplit("_", 1)[0] + "_ptswarn"  # survives the editor's version bumps
+    if bool(q.get("type")) and qtype != q.get("type") and not new and flag not in st.session_state:
+        st.session_state[flag] = (q.get("type"), qb.clean(q.get("points")))
+    if flag in st.session_state:
+        orig_type, orig_pts = st.session_state[flag]
+        if qtype == orig_type or st.session_state.get(f"{key}_points", orig_pts) != orig_pts:
+            del st.session_state[flag]  # type reverted or points edited -> warning done
+    type_changed = flag in st.session_state or (bool(q.get("type")) and qtype != q.get("type"))
     with c4.container(key=f"{key}_ptsbox{'_warn' if type_changed else ''}"):
-        points = st.text_input("Points", qb.clean(q.get("points")), key=f"{key}_points",
-                               help="Type changed: check whether the points still fit." if type_changed else None)
+        points = st.text_input("Points", qb.clean(q.get("points")), key=f"{key}_points")
         if type_changed:
             st.markdown('<span class="pts-warn">Type changed: check points</span>', unsafe_allow_html=True)
     parts_in = q.get("parts", []) or []
@@ -153,7 +155,7 @@ def gap_editor(gaps, key):
     return rows
 
 
-LABELS = {"title": "Title", "type": "Type", "topic": "Topic", "points": "Points", "statements": "#",
+LABELS = {"qtext": "Question text", "title": "Title", "type": "Type", "topic": "Topic", "points": "Points", "statements": "#",
           "statement_list": "Statements (click to expand)", "keys_ok": "Keys complete",
           "used_in": "Used in", "planned_in": "Planned in", "edited_by": "Edited by", "edited_at": "Edited at",
           "created_by": "Created by", "source": "Source"}
@@ -169,6 +171,7 @@ def statement_lists(bank, qids):
 
 
 STATEMENTS_COL = st.column_config.ListColumn("Statements (click to expand)", width="large")
+QTEXT_COL = st.column_config.TextColumn("Question text", width="large")
 
 
 def display(df, cols, bank=None):
@@ -177,7 +180,8 @@ def display(df, cols, bank=None):
     out = df[cols].copy()
     if bank is not None:
         lists = statement_lists(bank, df["qid"]) if len(df) else {}
-        out.insert(min(2, len(out.columns)), "statement_list", [lists.get(q, []) for q in df["qid"]])
+        pos = list(out.columns).index("qtext") + 1 if "qtext" in out else min(2, len(out.columns))
+        out.insert(pos, "statement_list", [lists.get(q, []) for q in df["qid"]])
     if "type" in out:
         out["type"] = out["type"].map(lambda t: qb.TYPE_LABEL.get(t, t))
     if "edited_at" in out:
@@ -223,6 +227,10 @@ def overview_table(bank):
     df["statements"] = df["qid"].map(nparts).fillna(0).astype(int)
     df["missing_keys"] = df["qid"].map(missing).fillna(0).astype(int)
     df["keys_ok"] = (df["missing_keys"] == 0) & ((df["statements"] > 0) | df["type"].isin(["ESSAY"]))
+    # question text for the tables: the stem, or the lead text of a Lückentext
+    lead = P[P["key"] == "TEXT"].sort_values(["qid", "pos"]).groupby("qid")["text"].first() if not P.empty else pd.Series(dtype=str)
+    stem = df["stem"].map(qb.clean)
+    df["qtext"] = stem.where(stem != "", df["qid"].map(lead).map(qb.clean))
     return df
 
 
@@ -256,13 +264,15 @@ def render(ctx):
         return
 
     df = overview_table(bank)
-    term = search_box("arc_search", note="Select a row to edit it.")
+    term = search_box("arc_search", note="Select a row to edit it. Changes are saved in the browser only: the round download button "
+                       "(bottom right) turns blue when there are new changes. After editing, download the archive file.")
     view = apply_search(df, bank, term).reset_index(drop=True)
     count_label(len(view), len(df))
-    cols = ["title", "type", "points", "used_in", "planned_in", "edited_by", "edited_at", "created_by", "source"]
+    cols = ["qtext", "type", "points", "used_in", "title", "planned_in", "edited_by", "edited_at", "created_by", "source"]
     sel = st.dataframe(display(view, cols, bank), hide_index=True, use_container_width=True, height=360,
                        on_select="rerun", selection_mode="single-row", key=f"arc_table_{term}",
-                       column_config={"Title": st.column_config.TextColumn(width="medium"),
+                       column_config={"Question text": QTEXT_COL,
+                                      "Title": st.column_config.TextColumn(width="medium"),
                                       "Statements (click to expand)": STATEMENTS_COL,
                                       "Keys complete": st.column_config.CheckboxColumn(width="small"),
                                       "#": st.column_config.NumberColumn(width="small")})
