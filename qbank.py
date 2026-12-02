@@ -42,7 +42,8 @@ U_COLS = ["qid", "pid", "origin_pid", "exam", "status", "order", "olat_title",
           "n", "mean", "max", "pct_correct", "difficulty", "discrimination",
           "recorded_by", "recorded_at"]
 BIN_EXTRA = ["deleted_by", "deleted_at"]
-E_COLS = ["exam", "date", "n", "mean_grade", "pass_rate", "max_points", "kulanz", "saved_by", "saved_at", "sig"]
+E_COLS = ["exam", "date", "n", "mean_grade", "pass_rate", "total_points", "grading_max", "cutoffs", "kulanz",
+          "saved_by", "saved_at", "sig"]
 ED_COLS = ["exam", "chunk", "data"]  # full graded results of an exam (JSON, split into Excel-sized chunks)
 SHEETS = {"Questions": Q_COLS, "Parts": P_COLS, "Usage": U_COLS,
           "Bin_Questions": Q_COLS + BIN_EXTRA, "Bin_Parts": P_COLS + BIN_EXTRA,
@@ -153,6 +154,8 @@ def bank_from_xlsx(file_bytes):
         for name, cols in SHEETS.items():
             if name in xl.sheet_names:
                 df = pd.read_excel(xl, name, dtype=object)
+                if name == "Exams" and "max_points" in df.columns and "grading_max" not in df.columns:
+                    df["grading_max"] = df["max_points"]  # older archives
                 for c in cols:
                     if c not in df.columns:
                         df[c] = None
@@ -1298,13 +1301,20 @@ def _sheet(bank, name):
     return bank[name]
 
 
+def cutoff_text(bins, grades):
+    """'1.5: 5 | 2: 15 | … | 6: 95' = minimum percent for each grade (one cell in the Exams sheet)."""
+    if not bins or not grades:
+        return ""
+    return " | ".join(f"{g:g}: {float(c):g}" for g, c in zip(grades[1:], list(bins)[1:-1]))
+
+
 def save_exam(bank, exam, date, payload, user):
     """Store/replace the graded results of an exam. Returns True if anything changed."""
     import hashlib
     import json
     data = json.dumps(payload, default=_jsonable)
     # signature over the grading only (not the linked question texts), so re-linking alone is no new version
-    core = {k: payload.get(k) for k in ("results", "bins", "award_kp", "grading_max", "sections")}
+    core = {k: payload.get(k) for k in ("results", "bins", "award_kp", "grading_max", "full_points", "sections")}
     sig = hashlib.md5(json.dumps(core, default=_jsonable).encode()).hexdigest()
     E = _sheet(bank, "Exams")
     if ((E["exam"] == exam) & (E["sig"] == sig)).any():
@@ -1314,7 +1324,9 @@ def save_exam(bank, exam, date, payload, user):
     row = {"exam": exam, "date": date, "n": n,
            "mean_grade": round(float(r["grade"].mean()), 2) if n else None,
            "pass_rate": round(100 * float((r["grade"] >= 4).mean()), 1) if n else None,
-           "max_points": payload.get("grading_max"), "kulanz": "awarded" if payload.get("award_kp") else "",
+           "total_points": payload.get("full_points"), "grading_max": payload.get("grading_max"),
+           "cutoffs": cutoff_text(payload.get("bins"), payload.get("grades")),
+           "kulanz": "yes" if payload.get("award_kp") else "no",
            "saved_by": user or "unknown", "saved_at": now(), "sig": sig}
     bank["Exams"] = _append(E[E["exam"] != exam], [row], E_COLS)
     D = _sheet(bank, "Exam_Data")

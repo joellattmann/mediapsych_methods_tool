@@ -404,7 +404,8 @@ def exam_archive(ctx):
     tbl = pd.DataFrame({"Date": view["date"].astype(str), "Exam": view["exam"], "Students": view["n"].map(_num),
                         "Ø grade": view["mean_grade"].map(_num),
                         "Passed": view["pass_rate"].map(lambda v: "" if pd.isna(v) else f"{float(v):g}%"),
-                        "Max points": view["max_points"].map(_num), "Kulanzpunkt": view["kulanz"].map(qb.clean),
+                        "Total points": view["total_points"].map(_num), "Grading max": view["grading_max"].map(_num),
+                        "Kulanzpunkt": view["kulanz"].map(qb.clean), "Cutoffs (min. % per grade)": view["cutoffs"].map(qb.clean),
                         "Saved by": view["saved_by"].map(qb.clean),
                         "Saved at": view["saved_at"].astype(str).str.replace("T", " ")})
     st.markdown(f'<div style="text-align:right;font-size:0.8rem;color:#6b7280;margin-bottom:0.1rem;">'

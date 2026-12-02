@@ -62,10 +62,10 @@ def _grade(results, sections, grading_max, cuts, award_kp):
     return results, bins
 
 
-def _payload(results, olat_items, olat_data, matches, bins, award_kp, grading_max, sections):
+def _payload(results, olat_items, olat_data, matches, bins, award_kp, grading_max, sections, full_points):
     return {"results": results, "olat_items": olat_items, "olat_data": olat_data, "matches": matches,
             "bins": bins, "grades": GRADES, "award_kp": bool(award_kp), "grading_max": grading_max,
-            "sections": sections}
+            "full_points": full_points, "sections": sections}
 
 
 def _exam_date(name):
@@ -86,7 +86,7 @@ def _default_graded(results_bytes, olat_items, olat_data, matches):
     if full <= 0:
         return None
     results, bins = _grade(results_raw[cols], sections, full, DEFAULT_CUTS, False)
-    return _payload(results, olat_items, olat_data, matches, bins, False, full, sections)
+    return _payload(results, olat_items, olat_data, matches, bins, False, full, sections, full)
 
 
 def render():
@@ -343,7 +343,7 @@ def render():
                 try:
                     if qb.save_exam(qb.get_bank(), label, _exam_date(results_file.name),
                                     _payload(results, olat_items, olat_data, matches, bins, award_kp,
-                                             grading_max, sections), qb.editor_name()):
+                                             grading_max, sections, full_points), qb.editor_name()):
                         qb.mark_dirty()
                 except Exception as e:
                     st.warning(f"Could not store the graded exam in the archive: {e}")
