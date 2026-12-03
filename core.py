@@ -14,6 +14,8 @@ from datetime import datetime
 
 def slugify(name):
     name = name.lower()
+    for a, b in (("ä", "ae"), ("ö", "oe"), ("ü", "ue"), ("ß", "ss"), ("é", "e"), ("è", "e"), ("à", "a")):
+        name = name.replace(a, b)  # "Lückentext" -> lueckentext, not l_ckentext
     name = re.sub(r'[^a-z0-9]+', '_', name)
     return name.strip('_')
 
@@ -41,25 +43,53 @@ def validate_semester(s):
 
 
 @st.cache_data
+def olat_points_col(row1, start, end):
+    """Points column of one question block (columns start..end-1 of an OLAT results export).
+    Normally headed "Pkt"; in exports graded further in Excel it may be renamed ("Pkt neu 1", the question
+    title, …), so otherwise the column right before the block's first "Kommentar" column is used."""
+    import re as _re
+    hdr = [str(row1[j]).strip() if isinstance(row1[j], str) else "" for j in range(start, end)]
+    for k, h in enumerate(hdr):
+        if h == "Pkt" or h.startswith("Pkt "):
+            return start + k
+    for k, h in enumerate(hdr):
+        if h.startswith("Kommentar") and k > 0:
+            return start + k - 1
+    return None
+
+
+def olat_question_cols(row0, row1):
+    """{question title: points column} for every question block (blocks without answer columns such as
+    '1_KP1' / '21_FIB1' / '27_U1', e.g. added grade columns, are skipped)."""
+    import re as _re
+    starts = [i for i, v in enumerate(row0) if isinstance(v, str) and v.strip()]
+    out = {}
+    for n, i in enumerate(starts):
+        name = row0[i]
+        if name.startswith('Sektion') or name.strip() in ('Kurs', 'Test'):
+            continue
+        end = starts[n + 1] if n + 1 < len(starts) else len(row0)
+        if not any(isinstance(row1[j], str) and _re.fullmatch(r"\d+_[A-Za-z]+\d+", row1[j].strip())
+                   for j in range(i, end)):
+            continue
+        pc = olat_points_col(row1, i, end)
+        if pc is not None:
+            out[name] = pc
+    return out
+
+
 def parse_olat(file_bytes):
     df_raw = pd.read_excel(io.BytesIO(file_bytes), header=None)
     row0 = df_raw.iloc[0]
     row1 = df_raw.iloc[1]
 
+    # section totals: the column of each 'Sektion "…"' header (row 2 says "Punkte", or a renamed header)
     section_total_cols = {}
-    for i, (r0, r1) in enumerate(zip(row0, row1)):
-        if r1 == 'Punkte' and isinstance(r0, str) and r0.startswith('Sektion'):
+    for i, r0 in enumerate(row0):
+        if isinstance(r0, str) and r0.startswith('Sektion'):
             name = r0.replace('Sektion ', '').strip('"').strip('\u201c').strip('\u201d')
             section_total_cols[name] = i
-
-    question_cols = {}
-    for i, r1 in enumerate(row1):
-        if r1 == 'Pkt':
-            for j in range(i, -1, -1):
-                if isinstance(row0[j], str) and not row0[j].startswith('Sektion'):
-                    question_cols[row0[j]] = i
-                    break
-
+    question_cols = olat_question_cols(row0, row1)
     section_boundaries = sorted(section_total_cols.items(), key=lambda x: x[1])
     next_boundaries = [b[1] for b in section_boundaries[1:]] + [len(row0)]
 

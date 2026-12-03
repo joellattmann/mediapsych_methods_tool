@@ -721,8 +721,11 @@ def parse_olat_items(file_bytes):
             continue
         end = starts[n + 1] if n + 1 < len(starts) else len(r0)
         sub = {j: clean(r1[j]) for j in range(i, end)}
-        pts = next((j for j, s in sub.items() if s == "Pkt"), None)
-        parts = [j for j, s in sub.items() if re.fullmatch(r"\d+_[A-Z]+\d+", s)]
+        parts = [j for j, s in sub.items() if re.fullmatch(r"\d+_[A-Za-z]+\d+", s)]
+        if not parts:
+            continue  # not a question (e.g. grade columns added in Excel)
+        from core import olat_points_col
+        pts = olat_points_col(r1, i, end)
         items.append({"title": name, "section": section, "cols": {"points": pts, "parts": parts}})
     # attach type / id from info sheet, by order of title occurrence
     seen = {}

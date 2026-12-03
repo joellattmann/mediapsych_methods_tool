@@ -506,8 +506,13 @@ def exam_archive(ctx):
         for c, (e, _) in zip(cols, loaded):
             c.markdown(f"#### {e}")
         t1, t2, t3 = st.tabs(["Grades", "Item analysis", "Student results"])
+        flagged = False
         for tab, view_fn in ((t1, "grades"), (t2, "items"), (t3, "students")):
             with tab:
+                if view_fn == "items":  # notes and filter once for both exams
+                    for n in results_tab.IA_NOTES:
+                        st.caption(n)
+                    flagged = st.checkbox("Only items with discrimination < 0.2", key="exarc_cmp_flag")
                 for i, (c, (e, payload)) in enumerate(zip(st.columns(2, gap="large"), loaded)):
                     with c:
                         if payload is None:
@@ -517,9 +522,11 @@ def exam_archive(ctx):
                         if view_fn == "grades":
                             results_tab.grades_view(x, key=f"exarc_{i}_")
                         elif view_fn == "items":
-                            results_tab.item_analysis_view(x, key=f"exarc_{i}_")
+                            results_tab.item_analysis_view(x, key=f"exarc_{i}_", compact=True, only_flagged=flagged)
                         else:
                             students_tab.students_view(x.results)
+                if view_fn == "items":
+                    st.caption(results_tab.IA_LEGEND)
         return
 
     for clicked in table_clicks("exarc_tbl"):

@@ -139,46 +139,70 @@ def grades_view(ctx, key=""):
         html_table(with_name(kp_tbl), grade_cols=("Grade before", "Grade after"))
 
 
-def item_analysis_view(ctx, key=""):
+IA_NOTES = ("**Share correct** = share of points achieved (questions) or share answered correctly (statements). "
+            "KPrim statements earn no points of their own (the question is scored as a whole), so they have "
+            "no average points.",
+            "**Discrimination** = correlation of the question/statement with the rest of the exam "
+            "(total score without that question). Low or negative values mean strong students did not do "
+            "better on it than weak students, so check the item. "
+            "Statement answer keys come from the question texts; without them they are inferred from the scores.")
+IA_LEGEND = ("Colours: discrimination 🟥 < 0.1 · 🟨 < 0.2 · 🟩 ≥ 0.2; share correct 🟨 very hard (< 20%) or "
+             "very easy (> 95%).  \n– = everyone answered the same, so discrimination can't be calculated.")
+
+
+def item_analysis_view(ctx, key="", compact=False, only_flagged=None):
+    """Item analysis table. compact=True (side by side): no notes / filter / legend (shown once by the caller),
+    no Section / Type / Max columns, and statements cut to two lines (full text on hover)."""
     import qbank as qb
     if not ctx.olat_items:
         st.info("Upload the OLAT results export in the sidebar.")
         return
     ia = qb.item_analysis(ctx.olat_items, ctx.olat_data, ctx.matches)
-    st.caption("**Share correct** = share of points achieved (questions) or share answered correctly (statements). "
-               "KPrim statements earn no points of their own (the question is scored as a whole), so they have "
-               "no average points.")
-    st.caption("**Discrimination** = correlation of the question/statement with the rest of the exam "
-               "(total score without that question). Low or negative values mean strong students did not do "
-               "better on it than weak students, so check the item. "
-               "Statement answer keys come from the question texts; without them they are inferred from the scores.")
-    only_flagged = st.checkbox("Only items with discrimination < 0.2", key=f"{key}ia_flag")
+    if not compact:
+        for n in IA_NOTES:
+            st.caption(n)
+        only_flagged = st.checkbox("Only items with discrimination < 0.2", key=f"{key}ia_flag")
     df = ia
     if only_flagged:
         df = df[df["r_it"].fillna(1) < 0.2]
-    tbl = pd.DataFrame({
-        "#": df["no"], "Section": df["section"], "Type": df["no"].map(ia[ia["level"] == "question"].set_index("no")["type"]),
-        "Item": [(f"<b>{_e(t)}</b>" if lv == "question" else f'<div style="padding-left:1.4em;text-indent:-1.1em;overflow-wrap:anywhere;">↳ {_e(str(t).replace(";", "; "))}</div>')
-                                 for t, lv in zip(df["item"], df["level"])],
-        "n": df["n"],
-        "Ø": df["mean"], "Max": df["max"],
-        "Share correct": df["p"].map(lambda v: "" if pd.isna(v) else f"{round(100 * v)}%"),
-        "Discrimination": df["r_it"].round(2).astype(object).where(df["r_it"].notna(), "–"),
-    })
+
+    def item_html(t, lv):
+        if lv == "question":
+            return f"<b>{_e(t)}</b>"
+        txt = _e(str(t).replace(";", "; "))
+        if compact:
+            return (f'<div title="{txt}" style="padding-left:1.4em;text-indent:-1.1em;overflow:hidden;'
+                    f'display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;">↳ {txt}</div>')
+        return f'<div style="padding-left:1.4em;text-indent:-1.1em;overflow-wrap:anywhere;">↳ {txt}</div>'
+
+    cols = {"#": df["no"]}
+    if not compact:
+        cols["Section"] = df["section"]
+        cols["Type"] = df["no"].map(ia[ia["level"] == "question"].set_index("no")["type"])
+    cols["Item"] = [item_html(t, lv) for t, lv in zip(df["item"], df["level"])]
+    cols["n"] = df["n"]
+    cols["Ø"] = df["mean"]
+    if not compact:
+        cols["Max"] = df["max"]
+    cols["Share correct" if not compact else "Correct"] = df["p"].map(lambda v: "" if pd.isna(v) else f"{round(100 * v)}%")
+    cols["Discrimination" if not compact else "Discr."] = df["r_it"].round(2).astype(object).where(df["r_it"].notna(), "–")
+    tbl = pd.DataFrame(cols)
 
     def style(col, v):
-        if col == "Discrimination" and isinstance(v, (int, float)) and not pd.isna(v):
+        if col in ("Discrimination", "Discr.") and isinstance(v, (int, float)) and not pd.isna(v):
             return ("background:#fecaca;" if v < 0.1 else "background:#fef3c7;" if v < 0.2
                     else "background:#d1fae5;")
-        if col == "Share correct" and v:
+        if col in ("Share correct", "Correct") and v:
             pct = float(str(v).rstrip("%"))
             return "background:#fef3c7;text-align:right;" if (pct < 20 or pct > 95) else "text-align:right;"
         return ""
     html_table(tbl, html_cols=("Item",), cell_style=style, max_height=700,
-               merge_by="#", merge_cols=("#", "Section", "Type"), widths={"Ø": "3.5rem", "n": "3rem", "Max": "3.5rem", "Section": "6rem", "Type": "4.5rem",
-                       "Share correct": "6.5rem", "Discrimination": "7.5rem"})
-    st.caption("Colours: discrimination 🟥 < 0.1 · 🟨 < 0.2 · 🟩 ≥ 0.2; share correct 🟨 very hard (< 20%) or very easy (> 95%).  \n"
-               "– = everyone answered the same, so discrimination can't be calculated.")
+               merge_by="#", merge_cols=("#", "Section", "Type"),
+               widths={"Ø": "3.5rem", "n": "3rem", "Max": "3.5rem", "Section": "6rem", "Type": "4.5rem",
+                       "Share correct": "6.5rem", "Discrimination": "7.5rem", "#": "2.2rem",
+                       "Correct": "4.6rem", "Discr.": "4.2rem"})
+    if not compact:
+        st.caption(IA_LEGEND)
 
 
 def _e(t):
