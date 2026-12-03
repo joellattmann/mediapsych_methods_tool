@@ -14,9 +14,8 @@ _msg = "Upload the OLAT results export and the email list in the sidebar to use 
 
 
 INTRO_TABS = [
-    ("Overall Exam Results", "Grade distribution, failing students and Kulanzpunkt, plus an item analysis "
-                             "(share correct and discrimination per question and statement)."),
-    ("Student Results", "Points, percent and grade for every student."),
+    ("Exam Results", "Grade distribution, failing students and Kulanzpunkt; an item analysis (share correct and "
+                     "discrimination per question and statement); and points, percent and grade for every student."),
     ("Automail & Thunderbird", "Editable results email (German or English) with placeholders, and the CSV files "
                                "for Thunderbird's mail merge, including test mails to yourself."),
     ("Item & Exam Archive", "All questions with their texts, answer keys and usage history, editable; and every "
@@ -51,11 +50,14 @@ def render(ctx):
         _intro()
         st.info(_msg)
     else:
-        sub_grades, sub_items = st.tabs(["Grades", "Item analysis"])
+        from tabs import students
+        sub_grades, sub_items, sub_students = st.tabs(["Grades", "Item analysis", "Student results"])
         with sub_grades:
             grades_view(ctx)
         with sub_items:
             item_analysis_view(ctx)
+        with sub_students:
+            students.students_view(ctx.results)
 
 
 def grades_view(ctx, key=""):

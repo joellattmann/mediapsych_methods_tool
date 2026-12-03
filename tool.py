@@ -12,18 +12,18 @@ st.set_page_config(page_title="Grading & Automail", layout="wide", page_icon="ðŸ
 
 import styles
 import sidebar
-from tabs import results, students, automail, archive, examgen
+from tabs import results, automail, archive, examgen
 
 styles.inject_css()
 
-tab_results, tab_students, tab_automail_tb, tab_archive, tab_examgen = st.tabs([
-    "Overall Exam Results", "Student Results", "Automail & Thunderbird", "Item & Exam Archive", "Exam Generator"
+tab_results, tab_automail_tb, tab_archive, tab_examgen = st.tabs([
+    "Exam Results", "Automail & Thunderbird", "Item & Exam Archive", "Exam Generator"
 ])
 
 with st.sidebar:
     ctx = sidebar.render()
 
-for tab, mod in [(tab_results, results), (tab_students, students), (tab_automail_tb, automail),
+for tab, mod in [(tab_results, results), (tab_automail_tb, automail),
                  (tab_archive, archive), (tab_examgen, examgen)]:
     with tab:
         try:
