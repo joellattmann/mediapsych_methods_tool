@@ -339,7 +339,7 @@ def table_clicks(key):
     return out
 
 
-def click_table(df, ids, key, selected=(), mode="select", max_height=460, checked=None):
+def click_table(df, ids, key, selected=(), mode="select", max_height=460, checked=None, select_all=True):
     """Read-only HTML table; clicks are reported via table_clicks(key).
     mode="select": single selection; a row click selects it (highlighted, ticked if checked is given).
     mode="toggle": a row click toggles its tick box; the header tick box reports "*all*"."""
@@ -355,7 +355,7 @@ def click_table(df, ids, key, selected=(), mode="select", max_height=460, checke
          "Exam": "min-width:320px;", "Date": "white-space:nowrap;", "Saved at": "white-space:nowrap;",
          "Cutoffs (min. % per grade)": "min-width:240px;"}
     all_on = bool(ids) and all(i in checked for i in ids)
-    hbox = f"<span class='ck{' on' if all_on else ''}'></span>" if mode == "toggle" else ""  # select-all only when multi
+    hbox = f"<span class='ck{' on' if all_on else ''}'></span>" if mode == "toggle" and select_all else ""  # select-all only when multi
     head = (f"<th class='ckcell' style='width:2.2rem;'>{hbox}</th>" if boxes else "") + "".join(
         f"<th style='{W.get(c, '')}'>{_h.escape(c)}</th>" for c in cols)
     body = []
@@ -467,11 +467,13 @@ def exam_archive(ctx):
     from tabs import results as results_tab, students as students_tab
     bank = qb.get_bank()
     E = bank.get("Exams", pd.DataFrame(columns=qb.E_COLS))
-    st.caption("Every exam graded with this tool is stored here with its full results. "
-               "Select an exam to reopen its analysis.")
+    c_l, c_r = st.columns([5, 1], vertical_alignment="center")
+    c_l.caption("Every exam graded with this tool is stored here with its full results. "
+                "Select an exam to reopen its analysis.")
     if E.empty:
         st.info("No graded exams in the archive yet. Grade an exam (sidebar) and it appears here.")
         return
+    compare = c_r.toggle("Side by side", key="exam_arc_compare", help="Select two exams to compare them.")
     view = E.sort_values(["date", "saved_at"], ascending=False).reset_index(drop=True)
     def _num(v):
         n = qb.to_num(v)
@@ -485,12 +487,47 @@ def exam_archive(ctx):
                         "Saved at": view["saved_at"].astype(str).str.replace("T", " ")})
     st.markdown(f'<div style="text-align:right;font-size:0.8rem;color:#6b7280;margin-bottom:0.1rem;">'
                 f'{len(view)} exam{"s" if len(view) != 1 else ""}</div>', unsafe_allow_html=True)
+    exams = set(view["exam"])
+
+    if compare:  # tick two exams, shown next to each other
+        pair = [e for e in st.session_state.get("exam_arc_pair", []) if e in exams]
+        for clicked in table_clicks("exarc_cmp_tbl"):
+            if clicked == "*all*":
+                continue
+            pair = [e for e in pair if e != clicked] if clicked in pair else (pair + [clicked])[-2:]
+        st.session_state["exam_arc_pair"] = pair
+        click_table(tbl, list(view["exam"]), "exarc_cmp_tbl", selected=set(pair), mode="toggle",
+                    max_height=320, select_all=False)
+        if len(pair) < 2:
+            st.info("Tick two exams to compare them side by side.")
+            return
+        loaded = [(e, qb.load_exam(bank, e)) for e in pair]
+        cols = st.columns(2, gap="large")
+        for c, (e, _) in zip(cols, loaded):
+            c.markdown(f"#### {e}")
+        t1, t2, t3 = st.tabs(["Grades", "Item analysis", "Student results"])
+        for tab, view_fn in ((t1, "grades"), (t2, "items"), (t3, "students")):
+            with tab:
+                for i, (c, (e, payload)) in enumerate(zip(st.columns(2, gap="large"), loaded)):
+                    with c:
+                        if payload is None:
+                            st.warning("No stored results for this exam.")
+                            continue
+                        x = SimpleNamespace(**payload)
+                        if view_fn == "grades":
+                            results_tab.grades_view(x, key=f"exarc_{i}_")
+                        elif view_fn == "items":
+                            results_tab.item_analysis_view(x, key=f"exarc_{i}_")
+                        else:
+                            students_tab.students_view(x.results)
+        return
+
     for clicked in table_clicks("exarc_tbl"):
         if clicked != "*all*":
             st.session_state["exam_arc_selected"] = clicked
     exam = st.session_state.get("exam_arc_selected")
     click_table(tbl, list(view["exam"]), "exarc_tbl", selected=[exam], checked={exam}, max_height=320)
-    if not exam or exam not in set(view["exam"]):
+    if not exam or exam not in exams:
         return
     payload = qb.load_exam(bank, exam)
     h_l, h_r = st.columns([6, 1], vertical_alignment="center")
