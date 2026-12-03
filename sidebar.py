@@ -321,6 +321,7 @@ def render():
                 if use_default:
                     cuts = DEFAULT_CUTS
                 else:
+                    st.caption("Cutoffs in % of grading max.")
                     cuts_dict = {}
                     for dv, g in zip(reversed(DEFAULT_CUTS), reversed(GRADES[1:])):
                         cuts_dict[g] = st.number_input(f"Grade {g}", value=float(dv), step=1.0, key=f"cut_{g}")
