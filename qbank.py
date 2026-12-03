@@ -128,7 +128,12 @@ def load_archive_file(name, data):
     """Load archive.xlsx (new or old format) into the session. Returns kind."""
     bank, kind = bank_from_xlsx(data)
     st.session_state["bank"] = bank
-    bump_rev()
+    n = prune_placeholders(bank)
+    st.session_state["pruned_on_load"] = n
+    if n:
+        mark_dirty()  # the cleaned archive should be saved
+    else:
+        bump_rev()
     return kind
 
 
@@ -915,9 +920,26 @@ def record_results(bank, file_bytes, label, user, wording=None, planned=None, di
                          "discrimination": srow["r_it"] if srow is not None else None,
                          "recorded_by": user, "recorded_at": ts})
     bank["Usage"] = _append(U.reset_index(drop=True), rows, U_COLS)
+    prune_placeholders(bank)
     if dirty:
         mark_dirty()
     return rep
+
+
+def prune_placeholders(bank):
+    """Remove title-only questions created from OLAT results that no exam uses any more (left behind when an
+    exam is recorded again, e.g. after the question file was added). Returns how many were removed."""
+    Q, P, U = bank["Questions"], bank["Parts"], bank["Usage"]
+    if Q.empty:
+        return 0
+    used = set(U["qid"]) if not U.empty else set()
+    with_text = qids_with_text(bank)
+    drop = Q.loc[(Q["source"].map(clean) == "OLAT results") & ~Q["qid"].isin(used) & ~Q["qid"].isin(with_text),
+                 "qid"].tolist()
+    if drop:
+        bank["Questions"] = Q[~Q["qid"].isin(drop)].reset_index(drop=True)
+        bank["Parts"] = P[~P["qid"].isin(drop)].reset_index(drop=True)
+    return len(drop)
 
 
 def used_exams(bank):

@@ -119,11 +119,16 @@ def render():
                 kind = qb.load_archive_file(archive_upload.name, archive_upload.getvalue())
                 bank = st.session_state["bank"]
                 st.session_state["archive_sig"] = _sig
-                st.session_state["archive_dirty"] = kind == "legacy"
+                pruned = st.session_state.get("pruned_on_load", 0)
+                st.session_state["archive_dirty"] = kind == "legacy" or bool(pruned)
                 if kind == "legacy":
                     st.info("Old archive format converted. Save to keep the new format.")
+                st.session_state["pruned_note"] = pruned
             except Exception as e:
                 st.error(f"Could not read archive: {e}")
+        if st.session_state.get("pruned_note"):
+            st.caption(f"Removed {st.session_state['pruned_note']} unused title-only question(s) left over from "
+                       "re-adding an exam. Save the archive to keep the cleaned version.")
 
     archive_ok = True
 
