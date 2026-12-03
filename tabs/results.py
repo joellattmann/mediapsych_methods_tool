@@ -63,7 +63,7 @@ def render(ctx):
             automail.render(ctx)
 
 
-def grades_view(ctx, key=""):
+def grades_view(ctx, key="", final=False):
     """Grade distribution plot, failing students and Kulanzpunkt table."""
     bins, grades, results = ctx.bins, ctx.grades, ctx.results
     counts = results['grade'].value_counts().reindex(grades, fill_value=0)
@@ -122,7 +122,7 @@ def grades_view(ctx, key=""):
 
     kp = results[results["disc_pt"] == 1].copy()
     awarded = bool(ctx.award_kp)
-    cls, status = ("kp-ok", "Awarded") if awarded else ("kp-no", "Not awarded yet")
+    cls, status = ("kp-ok", "Awarded") if awarded else ("kp-no", "Not awarded" if final else "Not awarded yet")
     st.markdown(
         '<style>div[data-testid="stMarkdownContainer"] span.kp-ok { color:#16a34a !important; }'
         'div[data-testid="stMarkdownContainer"] span.kp-no { color:#dc2626 !important; }</style>'
@@ -150,14 +150,69 @@ IA_LEGEND = ("Colours: discrimination 🟥 < 0.1 · 🟨 < 0.2 · 🟩 ≥ 0.2; 
              "very easy (> 95%).  \n– = everyone answered the same, so discrimination can't be calculated.")
 
 
-def item_analysis_view(ctx, key="", compact=False, only_flagged=None):
+def ia_with_keys(ctx):
+    """Item analysis plus comparison keys: qkey = normalised question text, skey = normalised statement text
+    (None where the wording is unknown, e.g. title-only questions with placeholder statements)."""
+    import qbank as qb
+    ia = qb.item_analysis(ctx.olat_items, ctx.olat_data, ctx.matches)
+    qk = {}
+    for i, m in enumerate(ctx.matches or [], start=1):
+        q = (m or {}).get("q") if isinstance(m, dict) else None
+        if q and qb.has_text(q):
+            txt = qb.join_text([q.get("stem")] + [p.get("text") for p in q.get("parts") or [] if p.get("key") == "TEXT"])
+            qk[i] = qb.norm(txt) or None
+        else:
+            qk[i] = None
+    ia = ia.copy()
+    ia["qkey"] = ia["no"].map(qk)
+    ia["skey"] = [(qb.norm(t) or None) if lv != "question" and pd.notna(q) else None
+                  for t, lv, q in zip(ia["item"], ia["level"], ia["qkey"])]
+    return ia
+
+
+def _align(ia, ref):
+    """Reorder ia's questions to follow ref (best match first: same question text, then most shared statements);
+    inside a matched question, statements shared with it come first in ref's order. Unmatched ones follow."""
+    blocks = {n: g for n, g in ia.groupby("no", sort=False)}
+    rblocks = [(n, g) for n, g in ref.groupby("no", sort=False)]
+    used, out = set(), []
+    for rn, rg in rblocks:
+        rq = rg["qkey"].iloc[0]
+        rs = [k for k in rg["skey"] if k]
+        best, score = None, 0
+        for n, g in blocks.items():
+            if n in used:
+                continue
+            sc = (100 if rq and g["qkey"].iloc[0] == rq else 0) + len(set(k for k in g["skey"] if k) & set(rs))
+            if sc > score:
+                best, score = n, sc
+        if best is None:
+            continue
+        used.add(best)
+        g = blocks[best]
+        head, st_ = g[g["level"] == "question"], g[g["level"] != "question"]
+        order = {k: i for i, k in enumerate(rs)}
+        st_ = st_.assign(_o=[order.get(k, 10_000 + j) for j, k in enumerate(st_["skey"])]).sort_values("_o")
+        out.append(pd.concat([head, st_.drop(columns="_o")]))
+    out += [g for n, g in blocks.items() if n not in used]
+    return pd.concat(out) if out else ia
+
+
+def item_analysis_view(ctx, key="", compact=False, only_flagged=None, ref=None, align=False):
     """Item analysis table. compact=True (side by side): no notes / filter / legend (shown once by the caller),
     no Section / Type / Max columns, and statements cut to two lines (full text on hover)."""
     import qbank as qb
     if not ctx.olat_items:
         st.info("Upload the OLAT results export in the sidebar.")
         return
-    ia = qb.item_analysis(ctx.olat_items, ctx.olat_data, ctx.matches)
+    ia = ia_with_keys(ctx)
+    hit = pd.Series(False, index=ia.index)
+    if ref is not None:  # compare with another exam: same question / statement text -> highlighted
+        rq, rs = set(ref["qkey"].dropna()), set(ref["skey"].dropna())
+        hit = ((ia["level"] == "question") & ia["qkey"].isin(rq)) | ((ia["level"] != "question") & ia["skey"].isin(rs))
+        if align:
+            ia = _align(ia, ref)
+            hit = hit.reindex(ia.index)
     if not compact:
         for n in IA_NOTES:
             st.caption(n)
@@ -165,21 +220,27 @@ def item_analysis_view(ctx, key="", compact=False, only_flagged=None):
     df = ia
     if only_flagged:
         df = df[df["r_it"].fillna(1) < 0.2]
+    hit = hit.reindex(df.index).fillna(False)
 
-    def item_html(t, lv):
+    def item_html(t, lv, h=False):
         if lv == "question":
-            return f"<b>{_e(t)}</b>"
-        txt = _e(str(t).replace(";", "; "))
-        if compact:
-            return (f'<div title="{txt}" style="padding-left:1.4em;text-indent:-1.1em;overflow:hidden;'
-                    f'display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;">↳ {txt}</div>')
-        return f'<div style="padding-left:1.4em;text-indent:-1.1em;overflow-wrap:anywhere;">↳ {txt}</div>'
+            html_ = f"<b>{_e(t)}</b>"
+        else:
+            txt = _e(str(t).replace(";", "; "))
+            if compact:
+                html_ = (f'<div title="{txt}" style="padding-left:1.4em;text-indent:-1.1em;overflow:hidden;'
+                         f'display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;">↳ {txt}</div>')
+            else:
+                html_ = f'<div style="padding-left:1.4em;text-indent:-1.1em;overflow-wrap:anywhere;">↳ {txt}</div>'
+        if h:  # same wording as in the other exam
+            html_ = f'<div style="background:#bbf7d0;margin:-0.38rem -0.7rem;padding:0.38rem 0.7rem;">{html_}</div>'
+        return html_
 
     cols = {"#": df["no"]}
     if not compact:
         cols["Section"] = df["section"]
         cols["Type"] = df["no"].map(ia[ia["level"] == "question"].set_index("no")["type"])
-    cols["Item"] = [item_html(t, lv) for t, lv in zip(df["item"], df["level"])]
+    cols["Item"] = [item_html(t, lv, h) for t, lv, h in zip(df["item"], df["level"], hit)]
     cols["n"] = df["n"]
     cols["Ø"] = df["mean"]
     if not compact:

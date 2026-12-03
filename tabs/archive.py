@@ -461,6 +461,11 @@ def render(ctx):
         exam_archive(ctx)
 
 
+def _final(ctx, exam):
+    """Archived exam that is not the one currently loaded in the sidebar (its settings can't change any more)."""
+    return not (getattr(ctx, "files_loaded", False) and getattr(ctx, "label", None) == exam)
+
+
 def exam_archive(ctx):
     """All graded exams, newest first; select one to reopen its full analysis."""
     from types import SimpleNamespace
@@ -512,7 +517,18 @@ def exam_archive(ctx):
                 if view_fn == "items":  # notes and filter once for both exams
                     for n in results_tab.IA_NOTES:
                         st.caption(n)
-                    flagged = st.checkbox("Only items with discrimination < 0.2", key="exarc_cmp_flag")
+                    f_l, f_r = st.columns([3, 2], vertical_alignment="center")
+                    flagged = f_l.checkbox("Only items with discrimination < 0.2", key="exarc_cmp_flag")
+                    align = f_r.toggle("Sort right exam by matches", key="exarc_cmp_align",
+                                       help="Orders the right exam's questions and statements to line up with the "
+                                            "left exam. Questions and statements whose wording matches the left "
+                                            "exam are highlighted green.")
+                    ref = None
+                    if loaded[0][1] is not None:
+                        try:
+                            ref = results_tab.ia_with_keys(SimpleNamespace(**loaded[0][1]))
+                        except Exception:
+                            ref = None
                 for i, (c, (e, payload)) in enumerate(zip(st.columns(2, gap="large"), loaded)):
                     with c:
                         if payload is None:
@@ -520,13 +536,15 @@ def exam_archive(ctx):
                             continue
                         x = SimpleNamespace(**payload)
                         if view_fn == "grades":
-                            results_tab.grades_view(x, key=f"exarc_{i}_")
+                            results_tab.grades_view(x, key=f"exarc_{i}_", final=_final(ctx, e))
                         elif view_fn == "items":
-                            results_tab.item_analysis_view(x, key=f"exarc_{i}_", compact=True, only_flagged=flagged)
+                            results_tab.item_analysis_view(x, key=f"exarc_{i}_", compact=True, only_flagged=flagged,
+                                                           ref=ref if (i == 1 and align) else None, align=align and i == 1)
                         else:
                             students_tab.students_view(x.results)
                 if view_fn == "items":
-                    st.caption(results_tab.IA_LEGEND)
+                    st.caption(results_tab.IA_LEGEND + ("  \nGreen (right exam): same question or statement "
+                               "wording as in the left exam (only where the wording is known)." if align else ""))
         return
 
     for clicked in table_clicks("exarc_tbl"):
@@ -551,7 +569,7 @@ def exam_archive(ctx):
     x = SimpleNamespace(**payload)
     t1, t2, t3 = st.tabs(["Grades", "Item analysis", "Student results"])
     with t1:
-        results_tab.grades_view(x, key="exarc_")
+        results_tab.grades_view(x, key="exarc_", final=_final(ctx, exam))
     with t2:
         results_tab.item_analysis_view(x, key="exarc_")
     with t3:
