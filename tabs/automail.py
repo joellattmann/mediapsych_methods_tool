@@ -84,6 +84,8 @@ def render(ctx):
                                 " Students who fell just one point short of passing were granted a "
                                 "discretionary point (Kulanzpunkt).")
 
+        no_sections = list(EXAM) == ["Total"]  # export without sections: no "listed by section" line
+        kp_only = points_sentence.split(". ", 1)[1] if ctx.award_kp and ". " in points_sentence else ""
         if de:
             lines = [
                 "Guten Tag {{Vorname}} {{Nachname}}", "",
@@ -91,7 +93,7 @@ def render(ctx):
                 "Hinweis: Diese E-Mail wurde automatisch generiert. Bitte antworten Sie nur in dringenden Fällen. "
                 "Für allgemeine Fragen nutzen Sie bitte das OLAT-Forum. "
                 "Diese E-Mail ersetzt die Prüfungseinsicht auf OLAT.", "",
-                "Ihre Punkte sind unten nach Sektionen aufgelistet. " + points_sentence, "",
+                ("Ihre Punkte sind unten nach Sektionen aufgelistet. " + points_sentence) if not no_sections else kp_only, "",
             ]
         else:
             lines = [
@@ -100,8 +102,10 @@ def render(ctx):
                 "N.B.: this email was generated automatically. Please reply only in an emergency. "
                 "For general questions, please use the OLAT forum. "
                 "This email replaces the OLAT exam review (Prüfungseinsicht).", "",
-                "Your points are listed below by section. " + points_sentence, "",
+                ("Your points are listed below by section. " + points_sentence) if not no_sections else kp_only, "",
             ]
+        if no_sections and not kp_only:
+            lines = lines[:-2]
         P = "Punkte" if de else "Points"
         for sec in EXAM:
             slug = slugify(sec)
