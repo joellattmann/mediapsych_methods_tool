@@ -26,7 +26,11 @@ def render(ctx):
         st.info(_msg)
     else:
         # ── Build shared export df ────────────────────────────────────────────
-        results_export = results.merge(emails[["Matrikelnummer", "E-Mail"]], on="Matrikelnummer", how="left")
+        _mk = lambda c: c.map(lambda v: "" if pd.isna(v) else str(v).strip().removesuffix(".0"))
+        _em = emails[["Matrikelnummer", "E-Mail"]].assign(_mk=lambda d: _mk(d["Matrikelnummer"]))
+        results_export = (results.assign(_mk=_mk(results["Matrikelnummer"]))
+                          .merge(_em[_em["_mk"] != ""].drop(columns="Matrikelnummer").drop_duplicates("_mk"),
+                                 on="_mk", how="left").drop(columns="_mk"))
         q_rename = build_question_rename(EXAM)
         results_export = results_export.rename(columns=q_rename)
         sec_rename = {sec: slugify(sec) for sec in sections}

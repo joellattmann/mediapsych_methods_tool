@@ -63,7 +63,7 @@ def olat_question_cols(row0, row1):
     '1_KP1' / '21_FIB1' / '27_U1', e.g. added grade columns, are skipped)."""
     import re as _re
     starts = [i for i, v in enumerate(row0) if isinstance(v, str) and v.strip()]
-    out = {}
+    out, seen = {}, {}
     for n, i in enumerate(starts):
         name = row0[i]
         if name.startswith('Sektion') or name.strip() in ('Kurs', 'Test'):
@@ -74,7 +74,8 @@ def olat_question_cols(row0, row1):
             continue
         pc = olat_points_col(row1, i, end)
         if pc is not None:
-            out[name] = pc
+            k = seen[name] = seen.get(name, 0) + 1
+            out[name if k == 1 else f"{name} ({k})"] = pc  # same title twice → "Title (2)"
     return out
 
 
@@ -106,6 +107,11 @@ def parse_olat(file_bytes):
         df = df.rename(columns={orig: q_name})
     if pd.isna(df['Matrikelnummer'].iloc[-1]):
         df = df.iloc[:-1]
+    if not EXAM and question_cols:  # test without sections: one section with all questions
+        qs = list(question_cols)
+        df = df.copy()
+        df["Total"] = df[qs].apply(pd.to_numeric, errors="coerce").sum(axis=1, min_count=1)
+        EXAM = {"Total": qs}
 
     return df, EXAM
 

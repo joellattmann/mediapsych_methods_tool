@@ -801,6 +801,8 @@ def match_items(bank, items, wording=None, planned=None):
         if o["q"]:
             continue
         hits = Q[tnorm == norm(it["title"])]
+        if it.get("type") in TYPES and "type" in Q:  # same title but other type (e.g. SC vs KPrim): not the same item
+            hits = hits[hits["type"] == it["type"]]
         if len(hits) == 1:
             o.update(qid=hits["qid"].iloc[0], q=question_dict(bank, hits["qid"].iloc[0]), via="title")
     return out

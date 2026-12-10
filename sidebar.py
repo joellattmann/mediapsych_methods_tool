@@ -22,6 +22,28 @@ DEFAULT_CUTS = [5, 15, 25, 35, 45, 55, 65, 75, 85, 95]
 TEST_USERS = {"testuser", "res-user"}
 
 
+def match_emails(emails, results_raw):
+    """Give the e-mail list a Matrikelnummer column (needed for the mail merge). E-mail lists without one
+    are matched by Anmeldename, else by first + last name. Returns (emails, warning or None)."""
+    emails = emails.copy()
+    if "Matrikelnummer" in emails:
+        return emails, None
+    def key(d, cols):
+        return pd.Series(["|".join(str(v).strip().lower() for v in r) for r in d[cols].itertuples(index=False)],
+                         index=d.index)
+    emails["Matrikelnummer"] = None
+    for cols in (["Anmeldename"], ["Vorname", "Nachname"]):  # user name first, then name for the rest
+        if all(c in emails and c in results_raw and results_raw[c].notna().any() for c in cols):
+            r = results_raw.dropna(subset=cols)
+            found = key(emails, cols).map(dict(zip(key(r, cols), r["Matrikelnummer"])))
+            emails["Matrikelnummer"] = emails["Matrikelnummer"].where(emails["Matrikelnummer"].notna(), found)
+    if emails["Matrikelnummer"].notna().any():
+        return emails, None
+    return emails, ("E-mails can't be matched to students: the results export has no names or user names "
+                    "(anonymised export) and the e-mail list has no Matrikelnummer. Use a results export with "
+                    "names, or an e-mail list with Matrikelnummer.")
+
+
 def _detect_max(olat_items, olat_data, matches, sections, EXAM):
     """Max points per section, detected from archive question points or the best score per question."""
     per_item = qb.detect_max_points(olat_items, olat_data, matches)
@@ -283,6 +305,9 @@ def render():
 
         emails = load_emails(emails_file.getvalue())
         results_raw, EXAM = parse_olat(results_file.getvalue())
+        emails, _email_note = match_emails(emails, results_raw)
+        if _email_note:
+            st.warning(_email_note)
 
         sections = list(EXAM)
         ADMIN = ["Vorname", "Nachname", "Matrikelnummer"]
