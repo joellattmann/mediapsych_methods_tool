@@ -14,7 +14,7 @@ import qbank as qb
 import streamlit.components.v1 as components
 from styles import _dept_b64, _uzh_b64
 
-EXPORT = ['label', 'olat_items', 'olat_data', 'matches', 'award_kp', 'sb_exam_name', 'sb_semester', 'EXAM', 'archive_dir_input', 'archive_ok', 'bins', 'emails', 'files_loaded', 'full_points', 'grading_max', 'grades', 'maxpoints', 'results', 'sections', '_show_arc_status', 'excluded', 'excluded_q']
+EXPORT = ['label', 'olat_items', 'olat_data', 'matches', 'award_kp', 'sb_exam_name', 'sb_semester', 'EXAM', 'archive_dir_input', 'archive_ok', 'bins', 'emails', 'files_loaded', 'full_points', 'grading_max', 'grades', 'maxpoints', 'results', 'sections', '_show_arc_status', 'excluded', 'excluded_q', 'excl_from_max']
 
 
 GRADES = [1, 1.5, 2, 2.5, 3, 3.5, 4, 4.5, 5, 5.5, 6]
@@ -370,6 +370,20 @@ def render():
             st.caption("Detected from " + ("question points in the archive" if from_q == n_items
                                            else "the highest score achieved per question"
                                            + (f" ({from_q} from archive)" if from_q else "")) + ".")
+            excl_from_max = False
+            if excluded:  # excluded questions: by default their points also leave the max
+                excl_from_max = st.checkbox(f"Remove excluded questions from max points ({len(excluded)})",
+                                            value=True, key="excl_from_max",
+                                            help="Unticked, the max stays the same and the excluded points are "
+                                                 "simply lost for every student.")
+                if excl_from_max:
+                    per_item = qb.detect_max_points(olat_items, olat_data, matches)
+                    flat = [s_ for s_ in EXAM for _ in EXAM[s_]]
+                    for n in excluded:
+                        if n <= len(flat) and n <= len(per_item):
+                            detected[flat[n - 1]] = max(0.0, detected[flat[n - 1]] - per_item[n - 1][0])
+                    st.caption("Max after removing excluded questions: "
+                               + " · ".join(f"{s_}: {detected[s_]:g} pts" for s_ in sections))
             override = st.checkbox("Override max points?", key="mp_override")
             maxpoints = {}
             for s in sections:

@@ -198,8 +198,8 @@ def _align(ia, ref):
     return pd.concat(out) if out else ia
 
 
-EXCL_NOTE = ("{n} question(s) excluded from grading: their points no longer count for the students' scores. "
-             "The maximum points stay the same; to lower them, tick 'Override max points' in the sidebar.")
+EXCL_NOTE = ("{n} question(s) excluded from grading: their points no longer count for the students' scores "
+             "and are {m} the maximum points. Change this in the sidebar (section 4).")
 
 
 def item_analysis_view(ctx, key="", compact=False, only_flagged=None, ref=None, align=False, editable=False):
@@ -225,7 +225,8 @@ def item_analysis_view(ctx, key="", compact=False, only_flagged=None, ref=None, 
             st.caption("Tick a question in the Exclude column to leave it out of the grading.")
         only_flagged = st.checkbox("Only items with discrimination < 0.2", key=f"{key}ia_flag")
     if excl:
-        st.info(EXCL_NOTE.format(n=len(excl)) if editable else
+        st.info(EXCL_NOTE.format(n=len(excl), m="also removed from" if getattr(ctx, "excl_from_max", False)
+                                 else "still included in") if editable else
                 f"{len(excl)} question(s) were excluded from grading (#{', #'.join(map(str, sorted(excl)))}).")
     df = ia
     if only_flagged:
