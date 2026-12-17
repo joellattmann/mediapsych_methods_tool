@@ -231,8 +231,9 @@ def fill_deans_list(file_bytes, results, grade_col="grade"):
             continue
         g = grade_of.get(mk)
         if g is None or pd.isna(g):
-            name = " ".join(str(ws.cell(r, c).value or "") for c in (vcol, ncol) if c).strip()
-            no_result.append(name or ws.cell(r, mcol).value)
+            no_result.append({"Vorname": str(ws.cell(r, vcol).value or "") if vcol else "",
+                              "Nachname": str(ws.cell(r, ncol).value or "") if ncol else "",
+                              "Matrikelnummer": str(ws.cell(r, mcol).value or "")})
             continue
         ws.cell(r, gcol).value = f"{float(g):.2f}"
         filled += 1

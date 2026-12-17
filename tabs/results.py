@@ -76,15 +76,17 @@ def deans_list_block(ctx):
         return
     msg = f"Dean's list: grades filled in for {rep['filled']} of {rep['total']} student(s)."
     if rep["no_result"]:
-        msg += (f" {len(rep['no_result'])} on the list without a result (left empty): "
-                + ", ".join(map(str, rep["no_result"][:8])) + (" …" if len(rep["no_result"]) > 8 else "."))
+        msg += f" {len(rep['no_result'])} on the list without a result (left empty)."
     if rep["not_on_list"]:
         msg += f" {len(rep['not_on_list'])} graded student(s) are not on the list."
-    c1, c2 = st.columns([4, 1], vertical_alignment="center")
-    c1.info(msg)
-    stem = f.name.rsplit(".", 1)[0]
-    c2.download_button("Dean's list (.xlsx)", data=data, file_name=f"{stem}_filled.xlsx", use_container_width=True,
-                       mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", key="deans_dl")
+    with st.container(key="deans_box"):
+        c1, c2 = st.columns([4, 1], vertical_alignment="center")
+        c1.markdown(msg)
+        c2.download_button("Download Dean's list", data=data, file_name=f.name, use_container_width=True,
+                           mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", key="deans_dl")
+        if rep["no_result"]:
+            with st.expander(f"Students without a result ({len(rep['no_result'])})"):
+                html_table(with_name(pd.DataFrame(rep["no_result"])), max_height=320)
 
 
 def grades_view(ctx, key="", final=False):

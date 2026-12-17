@@ -154,6 +154,13 @@ div[class*="st-key-gen_order_wrap"] { display: none !important; }
 
 /* ── Alerts ──────────────────────────────────────────────────────────────── */
 [data-testid="stAlert"] { border-radius: 8px !important; font-size: 0.83rem !important; }
+/* dean's list banner: blue box like st.info, holding text, download button and the no-result table */
+div[class*="st-key-deans_box"] { background: rgba(28, 131, 225, 0.1); border-radius: 8px; padding: 0.9rem 1rem;
+  margin-bottom: 1rem; }
+div[class*="st-key-deans_box"] [data-testid="stMarkdownContainer"] > p { color: #004280;
+  margin: 0; }
+div[class*="st-key-deans_box"] [data-testid="stExpander"] { background: #fff !important; }
+div[class*="st-key-deans_box"] [data-testid="stExpander"] > details > div table { margin-bottom: 0; }
 
 /* ── Headings ────────────────────────────────────────────────────────────── */
 .main h2 { font-size: 1.15rem !important; font-weight: 700 !important; color: #0f172a !important; }
