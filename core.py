@@ -143,7 +143,7 @@ def _fmt_cell(v):
 
 
 def html_table(df, html_cols=("Name",), grade_cols=(), cell_style=None, max_height=520, widths=None,
-               merge_by=None, merge_cols=()):
+               merge_by=None, merge_cols=(), click_key=None, row_ids=None, row_classes=None):
     """Render a read-only table: bold sticky headers, optional grade shading.
     cell_style(col, value) -> css string, for custom colouring.
     merge_by / merge_cols: consecutive rows with the same merge_by value share one cell in merge_cols."""
@@ -180,10 +180,12 @@ def html_table(df, html_cols=("Name",), grade_cols=(), cell_style=None, max_heig
                 style = cell_style(c, v) or ""
             num = isinstance(v, (int, float, np.integer, np.floating)) and not isinstance(v, bool)
             tds.append(f'<td{rowspan} style="{style}{"text-align:right;" if num else ""}">{txt}</td>')
-        body.append("<tr>" + "".join(tds) + "</tr>")
+        rid = f' data-rowid="{_html.escape(str(row_ids[ri]), quote=True)}"' if row_ids is not None else ""
+        rcls = f' class="{row_classes[ri]}"' if row_classes is not None and row_classes[ri] else ""
+        body.append(f"<tr{rid}{rcls}>" + "".join(tds) + "</tr>")
     st.markdown(
         f"""<div style="max-height:{max_height}px;overflow:auto;border:1.5px solid #e2e8f0;border-radius:10px;margin-bottom:1.6rem;">
-<table style="width:100%;border-collapse:collapse;font-size:0.85rem;">
+<table style="width:100%;border-collapse:collapse;font-size:0.85rem;"{(' class="iatbl"' if click_key or row_classes is not None else "") + (f' data-tbl="{click_key}" data-mode="ckonly"' if click_key else "")}>
 <thead><tr style="position:sticky;top:0;background:#f8fafc;">{head}</tr></thead>
 <tbody>{''.join(body)}</tbody></table></div>
 <style>

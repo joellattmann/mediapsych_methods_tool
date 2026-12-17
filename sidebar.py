@@ -14,7 +14,7 @@ import qbank as qb
 import streamlit.components.v1 as components
 from styles import _dept_b64, _uzh_b64
 
-EXPORT = ['label', 'olat_items', 'olat_data', 'matches', 'award_kp', 'sb_exam_name', 'sb_semester', 'EXAM', 'archive_dir_input', 'archive_ok', 'bins', 'emails', 'files_loaded', 'full_points', 'grading_max', 'grades', 'maxpoints', 'results', 'sections', '_show_arc_status']
+EXPORT = ['label', 'olat_items', 'olat_data', 'matches', 'award_kp', 'sb_exam_name', 'sb_semester', 'EXAM', 'archive_dir_input', 'archive_ok', 'bins', 'emails', 'files_loaded', 'full_points', 'grading_max', 'grades', 'maxpoints', 'results', 'sections', '_show_arc_status', 'excluded', 'excluded_q']
 
 
 GRADES = [1, 1.5, 2, 2.5, 3, 3.5, 4, 4.5, 5, 5.5, 6]
@@ -84,10 +84,47 @@ def _grade(results, sections, grading_max, cuts, award_kp):
     return results, bins
 
 
-def _payload(results, olat_items, olat_data, matches, bins, award_kp, grading_max, sections, full_points):
+def _payload(results, olat_items, olat_data, matches, bins, award_kp, grading_max, sections, full_points,
+             excluded=()):
     return {"results": results, "olat_items": olat_items, "olat_data": olat_data, "matches": matches,
             "bins": bins, "grades": GRADES, "award_kp": bool(award_kp), "grading_max": grading_max,
-            "full_points": full_points, "sections": sections}
+            "full_points": full_points, "sections": sections, "excluded": sorted(excluded)}
+
+
+def _exclusions(label, n_items):
+    """Question numbers (1-based, exam order) excluded from grading; updated from the Item analysis tick boxes."""
+    from tabs.archive import table_clicks
+    k = f"excl::{label}"
+    if k not in st.session_state:  # start from what the archive stored for this exam
+        E = qb.get_bank().get("Exams")
+        row = E[E["exam"] == label] if E is not None and not E.empty else None
+        st.session_state[k] = ({int(x) for x in re.findall(r"\d+", qb.clean(row["excluded"].iloc[0]))}
+                               if row is not None and len(row) else set())
+    ex = set(st.session_state[k])
+    for c in table_clicks("ia_excl"):
+        try:
+            n = int(c)
+        except ValueError:
+            continue
+        ex ^= {n}
+    ex = {n for n in ex if 1 <= n <= n_items}
+    st.session_state[k] = ex
+    return ex
+
+
+def _apply_exclusions(results, EXAM, excluded):
+    """Remove the points of excluded questions from their section totals (max points stay the same).
+    Returns (results, names of the excluded question columns)."""
+    flat = [(s, q) for s in EXAM for q in EXAM[s]]
+    names = set()
+    results = results.copy()
+    for n in excluded:
+        if n <= len(flat):
+            sec, q = flat[n - 1]
+            names.add(q)
+            results[sec] = (pd.to_numeric(results[sec], errors="coerce").fillna(0)
+                            - pd.to_numeric(results[q], errors="coerce").fillna(0))
+    return results, names
 
 
 def _exam_date(name):
@@ -319,6 +356,8 @@ def render():
             files_loaded = False
         else:
             results = results_raw[cols].copy()
+            excluded = _exclusions(label, len(olat_items))
+            results, excluded_q = _apply_exclusions(results, EXAM, excluded)
             _test = results["Vorname"].astype(str).isin({"testuser", "res-user"})
             st.success(f"{int((~_test).sum())} students, {len(sections)} sections"
                        + (f" ({int(_test.sum())} test user(s) excluded)" if _test.any() else ""))
@@ -375,7 +414,7 @@ def render():
                 try:
                     if qb.save_exam(qb.get_bank(), label, _exam_date(results_file.name),
                                     _payload(results, olat_items, olat_data, matches, bins, award_kp,
-                                             grading_max, sections, full_points), qb.editor_name()):
+                                             grading_max, sections, full_points, excluded), qb.editor_name()):
                         qb.mark_dirty()
                 except Exception as e:
                     st.warning(f"Could not store the graded exam in the archive: {e}")

@@ -46,7 +46,7 @@ U_COLS = ["qid", "pid", "origin_pid", "exam", "status", "order", "olat_title",
           "recorded_by", "recorded_at"]
 BIN_EXTRA = ["deleted_by", "deleted_at"]
 E_COLS = ["exam", "date", "n", "mean_grade", "pass_rate", "total_points", "grading_max", "cutoffs", "kulanz",
-          "saved_by", "saved_at", "sig"]
+          "excluded", "saved_by", "saved_at", "sig"]
 ED_COLS = ["exam", "chunk", "data"]  # full graded results of an exam (JSON, split into Excel-sized chunks)
 SHEETS = {"Questions": Q_COLS, "Parts": P_COLS, "Usage": U_COLS,
           "Bin_Questions": Q_COLS + BIN_EXTRA, "Bin_Parts": P_COLS + BIN_EXTRA,
@@ -196,6 +196,9 @@ def bank_from_xlsx(file_bytes):
     return bank, "legacy"
 
 
+EXCL_SUFFIX = " (excluded from grading)"
+
+
 def refresh_summaries(bank):
     """Recompute used_in / planned_in text columns from the Usage sheet."""
     U, Q, P = bank["Usage"], bank["Questions"], bank["Parts"]
@@ -207,6 +210,19 @@ def refresh_summaries(bank):
         return out
 
     qu = U[U["pid"].isna() | (U["pid"].astype(str) == "")] if not U.empty else U
+    if not qu.empty:  # questions excluded from an exam's grading (Exams › excluded = question numbers)
+        E = bank.get("Exams")
+        ex = {}
+        if E is not None and not E.empty and "excluded" in E:
+            for _, r in E.iterrows():
+                nums = {int(x) for x in re.findall(r"\d+", clean(r["excluded"]))}
+                if nums:
+                    ex[str(r["exam"])] = nums
+        if ex:
+            qu = qu.copy()
+            o = pd.to_numeric(qu["order"], errors="coerce")
+            hit = [str(e) in ex and pd.notna(n) and int(n) in ex[str(e)] for e, n in zip(qu["exam"], o)]
+            qu.loc[hit, "exam"] = qu.loc[hit, "exam"].astype(str) + EXCL_SUFFIX
     used = summary(qu[qu["status"] == "used"], "qid") if not qu.empty else {}
     planned = summary(qu[qu["status"] == "planned"], "qid") if not qu.empty else {}
     if not Q.empty:
@@ -1440,6 +1456,8 @@ def save_exam(bank, exam, date, payload, user):
     data = json.dumps(payload, default=_jsonable)
     # signature over the grading only (not the linked question texts), so re-linking alone is no new version
     core = {k: payload.get(k) for k in ("results", "bins", "award_kp", "grading_max", "full_points", "sections")}
+    if payload.get("excluded"):  # only when set, so exams saved before this feature keep their signature
+        core["excluded"] = payload["excluded"]
     sig = hashlib.md5(json.dumps(core, default=_jsonable).encode()).hexdigest()
     E = _sheet(bank, "Exams")
     if ((E["exam"] == exam) & (E["sig"] == sig)).any():
@@ -1452,6 +1470,7 @@ def save_exam(bank, exam, date, payload, user):
            "total_points": payload.get("full_points"), "grading_max": payload.get("grading_max"),
            "cutoffs": cutoff_text(payload.get("bins"), payload.get("grades")),
            "kulanz": "yes" if payload.get("award_kp") else "no",
+           "excluded": ", ".join(map(str, payload.get("excluded") or [])),
            "saved_by": user or "unknown", "saved_at": now(), "sig": sig}
     bank["Exams"] = _append(E[E["exam"] != exam], [row], E_COLS)
     D = _sheet(bank, "Exam_Data")

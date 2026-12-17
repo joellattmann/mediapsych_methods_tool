@@ -215,10 +215,14 @@ div[class*="_clickwrap"] { display: none !important; }
 .ctbl tbody tr.sel td { background: #eff6ff; }
 .ctbl .stmt { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: #4b5563; font-size: 0.8rem;
   line-height: 1.45; }
-.ctbl .ck { display: inline-block; width: 16px; height: 16px; border: 1.5px solid #9ca3af; border-radius: 4px;
+.iatbl .ckcell { cursor: pointer; display: inline-block; padding: 2px 4px; }
+.iatbl .ckcell.ro { cursor: default; }
+.iatbl tr.excl td { color: #9ca3af; }
+.iatbl tr.excl td b { color: #9ca3af; }
+.ctbl .ck, .iatbl .ck { display: inline-block; width: 16px; height: 16px; border: 1.5px solid #9ca3af; border-radius: 4px;
   margin-top: 2px; background: #fff; }
-.ctbl .ck.on { background: #2563eb; border-color: #2563eb; }
-.ctbl .ck.on::after { content: "✓"; color: #fff; font-size: 12px; line-height: 13px; display: block; text-align: center; }
+.ctbl .ck.on, .iatbl .ck.on { background: #2563eb; border-color: #2563eb; }
+.ctbl .ck.on::after, .iatbl .ck.on::after { content: "✓"; color: #fff; font-size: 12px; line-height: 13px; display: block; text-align: center; }
 </style>
 """, unsafe_allow_html=True)
 

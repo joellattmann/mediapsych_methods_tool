@@ -56,7 +56,7 @@ def render(ctx):
         with sub_grades:
             grades_view(ctx)
         with sub_items:
-            item_analysis_view(ctx)
+            item_analysis_view(ctx, editable=True)
         with sub_students:
             students.students_view(ctx.results)
         with sub_mail:
@@ -198,7 +198,11 @@ def _align(ia, ref):
     return pd.concat(out) if out else ia
 
 
-def item_analysis_view(ctx, key="", compact=False, only_flagged=None, ref=None, align=False):
+EXCL_NOTE = ("{n} question(s) excluded from grading: their points no longer count for the students' scores. "
+             "The maximum points stay the same; to lower them, tick 'Override max points' in the sidebar.")
+
+
+def item_analysis_view(ctx, key="", compact=False, only_flagged=None, ref=None, align=False, editable=False):
     """Item analysis table. compact=True (side by side): no notes / filter / legend (shown once by the caller),
     no Section / Type / Max columns, and statements cut to two lines (full text on hover)."""
     import qbank as qb
@@ -213,10 +217,16 @@ def item_analysis_view(ctx, key="", compact=False, only_flagged=None, ref=None, 
         if align:
             ia = _align(ia, ref)
             hit = hit.reindex(ia.index)
+    excl = {int(n) for n in (getattr(ctx, "excluded", None) or [])}
     if not compact:
         for n in IA_NOTES:
             st.caption(n)
+        if editable:
+            st.caption("Tick a question in the Exclude column to leave it out of the grading.")
         only_flagged = st.checkbox("Only items with discrimination < 0.2", key=f"{key}ia_flag")
+    if excl:
+        st.info(EXCL_NOTE.format(n=len(excl)) if editable else
+                f"{len(excl)} question(s) were excluded from grading (#{', #'.join(map(str, sorted(excl)))}).")
     df = ia
     if only_flagged:
         df = df[df["r_it"].fillna(1) < 0.2]
@@ -236,7 +246,10 @@ def item_analysis_view(ctx, key="", compact=False, only_flagged=None, ref=None, 
             html_ = f'<div style="background:#bbf7d0;margin:-0.38rem -0.7rem;padding:0.38rem 0.7rem;">{html_}</div>'
         return html_
 
-    cols = {"#": df["no"]}
+    ro = "" if editable else " ro"
+    cols = {"Exclude": [(f'<span class="ckcell{ro}"><span class="ck{" on" if int(n) in excl else ""}"></span></span>'
+                         if lv == "question" else "") for n, lv in zip(df["no"], df["level"])]} if (editable or excl) else {}
+    cols["#"] = df["no"]
     if not compact:
         cols["Section"] = df["section"]
         cols["Type"] = df["no"].map(ia[ia["level"] == "question"].set_index("no")["type"])
@@ -257,11 +270,22 @@ def item_analysis_view(ctx, key="", compact=False, only_flagged=None, ref=None, 
             pct = float(str(v).rstrip("%"))
             return "background:#fef3c7;text-align:right;" if (pct < 20 or pct > 95) else "text-align:right;"
         return ""
-    html_table(tbl, html_cols=("Item",), cell_style=style, max_height=700,
-               merge_by="#", merge_cols=("#", "Section", "Type"),
+    html_table(tbl, html_cols=("Item", "Exclude"), cell_style=style, max_height=700,
+               merge_by="#", merge_cols=("Exclude", "#", "Section", "Type"),
+               click_key="ia_excl" if editable else None, row_ids=list(df["no"]),
+               row_classes=["excl" if int(n) in excl else "" for n in df["no"]] if (editable or excl) else None,
                widths={"Ø": "3.5rem", "n": "3rem", "Max": "3.5rem", "Section": "6rem", "Type": "4.5rem",
                        "Share correct": "6.5rem", "Discrimination": "7.5rem", "#": "2.2rem",
-                       "Correct": "4.6rem", "Discr.": "4.2rem"})
+                       "Correct": "4.6rem", "Discr.": "4.2rem", "Exclude": "4.2rem"})
+    if editable:  # hidden input that receives the tick-box clicks (processed in the sidebar, before grading)
+        import json
+        import streamlit.components.v1 as components
+        from tabs.archive import _CLICK_JS
+        with st.container(key="ia_excl_clickwrap"):
+            st.text_input("click", key="ia_excl_click", label_visibility="collapsed")
+        components.html("<script>(function(){const w=window.parent;if(w.__clickTbl)return;"
+                        "const s=w.document.createElement('script');s.textContent=" + json.dumps(_CLICK_JS) +
+                        ";w.document.head.appendChild(s);})();</script>", height=0)
     if not compact:
         st.caption(IA_LEGEND)
 

@@ -110,7 +110,9 @@ def render(ctx):
         for sec in EXAM:
             slug = slugify(sec)
             lines += [f"{sec_de(sec) if de else sec} (Total: {{{{{slug}}}}}/{num(maxpoints.get(sec, 0))} {P})", ""]
-            lines += [f"    \u2013 {q}: {{{{{slug}_{i}}}}} {P}" for i, q in enumerate(EXAM[sec], 1)]
+            xq = getattr(ctx, "excluded_q", None) or set()
+            nx = " (nicht gewertet)" if de else " (not graded)"
+            lines += [f"    \u2013 {q}: {{{{{slug}_{i}}}}} {P}" + (nx if q in xq else "") for i, q in enumerate(EXAM[sec], 1)]
             lines.append("")
         if de:
             lines += [

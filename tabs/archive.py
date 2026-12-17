@@ -305,6 +305,10 @@ _CLICK_JS = r"""
       const cks = [...tbl.querySelectorAll("tbody .ck")], all = cks.length && cks.every(c => c.classList.contains("on"));
       cks.forEach(c => c.classList.toggle("on", !all)); tr.querySelector(".ck").classList.toggle("on", !all);
       tok = "*all*";
+    } else if (tbl.dataset.mode === "ckonly") {        // only a click on the tick box itself counts
+      if (!onCk) return;
+      const c = tr.querySelector(".ck"); if (!c) return; c.classList.toggle("on");
+      tok = tr.dataset.rowid;
     } else if (tbl.dataset.mode === "toggle") {
       const c = tr.querySelector(".ck"); if (c) c.classList.toggle("on");
       tok = tr.dataset.rowid;
@@ -406,7 +410,8 @@ def filter_row(df, key):
     Q = qb.get_bank()["Questions"]  # options from the whole archive, so a search never drops a chosen filter
     if Q.empty:
         return df
-    exams = sorted({e.strip() for v in Q["used_in"].fillna("").astype(str) for e in v.split(";") if e.strip()})
+    _ex = lambda v: {e.strip().removesuffix(qb.EXCL_SUFFIX) for e in str(v).split(";") if e.strip()}
+    exams = sorted(set().union(*Q["used_in"].fillna("").map(_ex)))
     types = [t for t in qb.TYPES if t in set(Q["type"])]
     c1, c2 = st.columns(2)
     ft = c1.multiselect("Type", types, key=f"{key}_ftype", format_func=lambda t: qb.TYPE_LABEL.get(t, t),
@@ -416,7 +421,7 @@ def filter_row(df, key):
     if ft:
         df = df[df["type"].isin(ft)]
     if fe:
-        used = df["used_in"].fillna("").astype(str).map(lambda v: {e.strip() for e in v.split(";") if e.strip()})
+        used = df["used_in"].fillna("").map(_ex)
         want = set(fe) - {"(not used yet)"}
         keep = used.map(lambda u: bool(u & want) or ("(not used yet)" in fe and not u))
         df = df[keep]
@@ -487,7 +492,9 @@ def exam_archive(ctx):
                         "Ø grade": view["mean_grade"].map(_num),
                         "Passed": view["pass_rate"].map(lambda v: "" if pd.isna(v) else f"{float(v):g}%"),
                         "Total points": view["total_points"].map(_num), "Grading max": view["grading_max"].map(_num),
-                        "Kulanzpunkt": view["kulanz"].map(qb.clean), "Cutoffs (min. % per grade)": view["cutoffs"].map(qb.clean),
+                        "Kulanzpunkt": view["kulanz"].map(qb.clean),
+                        "Excluded questions": view["excluded"].map(lambda v: ", ".join(f"#{x.strip()}" for x in qb.clean(v).split(",") if x.strip())),
+                        "Cutoffs (min. % per grade)": view["cutoffs"].map(qb.clean),
                         "Saved by": view["saved_by"].map(qb.clean),
                         "Saved at": view["saved_at"].astype(str).str.replace("T", " ")})
     st.markdown(f'<div style="text-align:right;font-size:0.8rem;color:#6b7280;margin-bottom:0.1rem;">'
