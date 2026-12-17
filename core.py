@@ -195,3 +195,50 @@ div[data-testid="stMarkdownContainer"] table td {{ padding:0.38rem 0.7rem; borde
 div[data-testid="stMarkdownContainer"] table td.merged {{ vertical-align:top; border-bottom:1.5px solid #e2e8f0;
   background:#fafafa; }}
 </style>""", unsafe_allow_html=True)
+
+
+# ═══════════════════════════════════════════════════════════════════════════════
+# DEAN'S OFFICE LIST (Bewertungsliste): fill in the grades
+# ═══════════════════════════════════════════════════════════════════════════════
+def fill_deans_list(file_bytes, results, grade_col="grade"):
+    """Write each student's grade into the 'Modulbewertung' column of the dean's office list, matched by
+    Matrikelnummer (digits only, so '24-742-959' = '24742959'). Only those cells change; layout, protection
+    and drop-downs stay. Grades are written as text with two decimals ('4.50'), as in the list's drop-down.
+    Returns (xlsx bytes, report dict)."""
+    import openpyxl
+    digits = lambda v: re.sub(r"\D", "", str(v)) if v is not None and not (isinstance(v, float) and pd.isna(v)) else ""
+    wb = openpyxl.load_workbook(io.BytesIO(file_bytes))
+    ws, hdr, mcol, gcol = None, None, None, None
+    for sh in wb.worksheets:
+        for row in sh.iter_rows(min_row=1, max_row=min(sh.max_row, 40)):
+            vals = {str(c.value).strip(): c.column for c in row if c.value is not None}
+            if "Modulbewertung" in vals:
+                m = [col for v, col in vals.items() if v.lower().startswith("matrikel")]
+                if m:
+                    ws, hdr, gcol, mcol = sh, row[0].row, vals["Modulbewertung"], m[0]
+                    break
+        if ws is not None:
+            break
+    if ws is None:
+        raise ValueError("No 'Modulbewertung' / 'Matrikel…' header found in the dean's list.")
+    ncol = next((c.column for c in ws[hdr] if str(c.value).strip() == "Nachname"), None)
+    vcol = next((c.column for c in ws[hdr] if str(c.value).strip() == "Vorname"), None)
+    grade_of = {digits(m): g for m, g in zip(results["Matrikelnummer"], results[grade_col]) if digits(m)}
+    filled, no_result, seen = 0, [], set()
+    for r in range(hdr + 1, ws.max_row + 1):
+        mk = digits(ws.cell(r, mcol).value)
+        if not mk:
+            continue
+        g = grade_of.get(mk)
+        if g is None or pd.isna(g):
+            name = " ".join(str(ws.cell(r, c).value or "") for c in (vcol, ncol) if c).strip()
+            no_result.append(name or ws.cell(r, mcol).value)
+            continue
+        ws.cell(r, gcol).value = f"{float(g):.2f}"
+        filled += 1
+        seen.add(mk)
+    not_on_list = [m for m in grade_of if m not in seen]
+    out = io.BytesIO()
+    wb.save(out)
+    return out.getvalue(), {"filled": filled, "no_result": no_result, "not_on_list": not_on_list,
+                            "total": filled + len(no_result)}

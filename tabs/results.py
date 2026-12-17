@@ -54,6 +54,7 @@ def render(ctx):
         sub_grades, sub_items, sub_students, sub_mail = st.tabs(
             ["Grades", "Item analysis", "Student results", "Automail & Thunderbird"])
         with sub_grades:
+            deans_list_block(ctx)
             grades_view(ctx)
         with sub_items:
             item_analysis_view(ctx, editable=True)
@@ -61,6 +62,29 @@ def render(ctx):
             students.students_view(ctx.results)
         with sub_mail:
             automail.render(ctx)
+
+
+def deans_list_block(ctx):
+    """Blue banner + download of the dean's office list with the grades filled in (if one was uploaded)."""
+    f = getattr(ctx, "deans_file", None)
+    if f is None:
+        return
+    try:
+        data, rep = fill_deans_list(f.getvalue(), ctx.results)
+    except Exception as e:
+        st.error(f"Dean's list: {e}")
+        return
+    msg = f"Dean's list: grades filled in for {rep['filled']} of {rep['total']} student(s)."
+    if rep["no_result"]:
+        msg += (f" {len(rep['no_result'])} on the list without a result (left empty): "
+                + ", ".join(map(str, rep["no_result"][:8])) + (" …" if len(rep["no_result"]) > 8 else "."))
+    if rep["not_on_list"]:
+        msg += f" {len(rep['not_on_list'])} graded student(s) are not on the list."
+    c1, c2 = st.columns([4, 1], vertical_alignment="center")
+    c1.info(msg)
+    stem = f.name.rsplit(".", 1)[0]
+    c2.download_button("Dean's list (.xlsx)", data=data, file_name=f"{stem}_filled.xlsx", use_container_width=True,
+                       mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", key="deans_dl")
 
 
 def grades_view(ctx, key="", final=False):

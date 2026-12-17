@@ -14,7 +14,7 @@ import qbank as qb
 import streamlit.components.v1 as components
 from styles import _dept_b64, _uzh_b64
 
-EXPORT = ['label', 'olat_items', 'olat_data', 'matches', 'award_kp', 'sb_exam_name', 'sb_semester', 'EXAM', 'archive_dir_input', 'archive_ok', 'bins', 'emails', 'files_loaded', 'full_points', 'grading_max', 'grades', 'maxpoints', 'results', 'sections', '_show_arc_status', 'excluded', 'excluded_q', 'excl_from_max']
+EXPORT = ['label', 'olat_items', 'olat_data', 'matches', 'award_kp', 'sb_exam_name', 'sb_semester', 'EXAM', 'archive_dir_input', 'archive_ok', 'bins', 'emails', 'files_loaded', 'full_points', 'grading_max', 'grades', 'maxpoints', 'results', 'sections', '_show_arc_status', 'excluded', 'excluded_q', 'excl_from_max', 'deans_file']
 
 
 GRADES = [1, 1.5, 2, 2.5, 3, 3.5, 4, 4.5, 5, 5.5, 6]
@@ -212,6 +212,9 @@ def render():
     st.subheader("3. Load files")
     results_file = st.file_uploader("Results (OLAT export)", type=["xlsx"])
     emails_file  = st.file_uploader("E-Mail list", type=["xlsx"])
+    deans_file = st.file_uploader("Dean's list (optional)", type=["xlsx"], key="deans_file",
+                                  help="Bewertungsliste from the dean's office. The grades are filled into its "
+                                       "'Modulbewertung' column; download it under Exam Results › Grades.")
     qfile = st.file_uploader(
         "Question file (optional)", type=["xlsx"], key="qfile",
         help="OLAT import-format file (question wording) or an item pool. Its questions are added to the "
